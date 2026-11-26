@@ -244,7 +244,6 @@ static void menu(void) {
     if (!S->catalog || !CAT->count) {
         text(54,"NO APPLICATIONS",0xffe0);
         text(84,"E:\\APPS\\*.GO1",0xffff);
-        text(120,"F1: REFRESH",0xffff);
         return;
     }
     u32 first=0;
