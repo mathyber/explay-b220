@@ -154,6 +154,12 @@ public class Sprite extends Layer {
         return overlap(collisionBox(), b[0], b[1], b[2], b[3]);
     }
 
+    public final boolean collidesWith(TiledLayer t, boolean pixelLevel) {
+        if (!visible) return false;
+        int[] a = collisionBox();
+        return t.anyTileIn(a[0], a[1], a[2], a[3]);
+    }
+
     public final boolean collidesWith(Image image, int x, int y, boolean pixelLevel) {
         return visible && overlap(collisionBox(), x, y, image.getWidth(), image.getHeight());
     }

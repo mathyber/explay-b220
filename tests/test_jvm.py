@@ -341,6 +341,35 @@ class JvmTests(unittest.TestCase):
         self.assertIn('startApp', exited.stdout)
         self.assertNotIn('destroyApp', exited.stdout)
 
+    def test_form_items_take_keys_and_report_changes(self):
+        import zipfile
+        root = Path(self.folder.name)
+        classes, jar, shot = root/'form-classes', root/'form.jar', root/'form.ppm'
+        javac([ROOT/'jvm/midlets/FormTest.java'], classes)
+        with zipfile.ZipFile(jar, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\r\nMIDlet-1: Form Test, , FormTest\r\n'
+                       'MIDlet-Name: Form Test\r\nMIDlet-Vendor: GO1\r\nMIDlet-Version: 1.0\r\n'
+                       'MicroEdition-Profile: MIDP-2.0\r\nMicroEdition-Configuration: CLDC-1.1\r\n')
+            for f in classes.rglob('*.class'):
+                z.write(f, f.relative_to(classes).as_posix())
+        # Focus starts on the text field: '5' opens the editor with "м", OK puts it back.
+        # Down twice and OK: second colour. Down twice more leaves the group for the
+        # popup: OK opens its list, down, OK picks "M". Down to the gauge, right: 6.
+        # Down to the date, down to the button, OK: its default command.
+        keys = [(500, 53), (900, -6), (1300, -2), (1600, -2), (1900, -5), (2200, -2), (2500, -2),
+                (2800, -5), (3100, -2), (3400, -5), (3700, -2), (4000, -4), (4300, -2), (4600, -2), (4900, -5)]
+        result = subprocess.run([str(HOST), '-cp', str(LIBRARY), '-jar', str(jar), '-run', '5800', '-shot', str(shot),
+                                 '-keys', ','.join(f'{at}:{code}' for at, code in keys)],
+                                capture_output=True, text=True, encoding='utf-8', timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([l for l in result.stdout.splitlines() if l.split()[0] in ('startApp', 'state', 'item')], [
+            'startApp 7', 'state Имя м', 'state Цвет 1', 'state Размер 1', 'state Громкость 6', 'item Нажать'])
+        from PIL import Image
+        image = Image.open(shot).convert('RGB')
+        image.save(root/'form.png')
+        self.assertEqual(image.getpixel((5, 5)), (0, 48, 96))      # title bar
+        self.assertEqual(image.getpixel((2, 210)), (32, 32, 32))   # command bar: "Нажать" and "Выход"
+
     def test_record_stores_players_and_nokia_graphics(self):
         classes = Path(self.folder.name)/'platform-classes'
         javac([ROOT/'jvm/midlets/PlatformTest.java'], classes)
@@ -367,7 +396,11 @@ class JvmTests(unittest.TestCase):
         # (see PlatformTest.textInput for the keys); IMPLICIT List selection.
         self.assertEqual(lines[12+len(expected):], [
             'sprite frames 2 frame 2 at 9,10', 'turned at 9,9 ref 10,10', 'collides true', 'collides false',
-            'text [бIP0J] caret 3', 'url [a?]', 'list 2 c'])
+            'text [бIP0J] caret 3', 'url [a?]', 'list 2 c',
+            # TiledLayer: animated tile, fillCells, collisions with empty and filled cells;
+            # LayerManager: order and a view window shifted by one pixel.
+            'tiles 3x2 cell -1 anim 3 size 6x4', 'tile collides false true', 'layers 2 top sprite true',
+            'view R..B R..B GGGG GGGG', 'animated R..R R..R GGGG GGGG'])
 
     def test_small_heap_collects_and_survivors_stay_valid(self):
         ours = self.run_ours('GcStress', 160)

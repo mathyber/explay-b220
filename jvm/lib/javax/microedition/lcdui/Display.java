@@ -45,6 +45,13 @@ public class Display {
         requestRepaint(0, 0, WIDTH, HEIGHT);
     }
 
+    /* Shows the item's form with the item focused. */
+    public void setCurrentItem(Item item) {
+        if (item.owner == null) throw new IllegalStateException();
+        item.owner.focusItem(item);
+        setCurrent(item.owner);
+    }
+
     public void setCurrent(Alert alert, Displayable next) {
         alert.next = next;
         setCurrent(alert);

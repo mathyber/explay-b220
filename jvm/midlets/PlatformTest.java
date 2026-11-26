@@ -20,6 +20,51 @@ public class PlatformTest {
         sprites();
         textInput();
         lists();
+        tiles();
+    }
+
+    /* Three 2x2 tiles (red, green, blue) in a 3x2 TiledLayer, drawn through a
+       LayerManager view window one pixel to the right into a 4x4 image. */
+    static void tiles() {
+        int[] rgb = new int[12];
+        for (int i = 0; i < 12; i++) rgb[i] = new int[] {0xffff0000, 0xff00ff00, 0xff0000ff}[i % 6 / 2];
+        Image set = Image.createRGBImage(rgb, 6, 2, false);
+        javax.microedition.lcdui.game.TiledLayer map = new javax.microedition.lcdui.game.TiledLayer(3, 2, set, 2, 2);
+        int anim = map.createAnimatedTile(3);
+        map.setCell(0, 0, 1);
+        map.setCell(2, 0, anim);
+        map.fillCells(0, 1, 3, 1, 2);
+        System.out.println("tiles " + map.getColumns() + "x" + map.getRows() + " cell " + map.getCell(2, 0)
+            + " anim " + map.getAnimatedTile(anim) + " size " + map.getWidth() + "x" + map.getHeight());
+        javax.microedition.lcdui.game.Sprite s =
+            new javax.microedition.lcdui.game.Sprite(Image.createImage(2, 2));
+        s.setPosition(2, 0);
+        boolean empty = s.collidesWith(map, false);
+        s.setPosition(3, 0);
+        System.out.println("tile collides " + empty + " " + s.collidesWith(map, false));
+        javax.microedition.lcdui.game.LayerManager layers = new javax.microedition.lcdui.game.LayerManager();
+        layers.append(map);
+        layers.insert(s, 0);
+        System.out.println("layers " + layers.getSize() + " top sprite " + (layers.getLayerAt(0) == s));
+        s.setVisible(false);
+        layers.setViewWindow(1, 0, 4, 4);
+        System.out.println("view " + pixels(layers));
+        map.setAnimatedTile(anim, 1);
+        System.out.println("animated " + pixels(layers));
+    }
+
+    static String pixels(javax.microedition.lcdui.game.LayerManager layers) {
+        Image out = Image.createImage(4, 4);
+        layers.paint(out.getGraphics(), 0, 0);
+        int[] p = new int[16];
+        out.getRGB(p, 0, 4, 0, 0, 4, 4);
+        StringBuffer b = new StringBuffer();
+        for (int i = 0; i < 16; i++) {
+            if (i > 0 && i % 4 == 0) b.append(' ');
+            int c = p[i] & 0xffffff;
+            b.append(c == 0xff0000 ? 'R' : c == 0x00ff00 ? 'G' : c == 0x0000ff ? 'B' : '.');
+        }
+        return b.toString();
     }
 
     /* Two 2x2 frames; sequence, reference pixel and a 90 degree turn. */

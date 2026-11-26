@@ -25,13 +25,28 @@ public abstract class Screen extends Displayable {
     int paintTitle(Graphics g) {
         g.setColor(0xffffff);
         g.fillRect(0, 0, Display.WIDTH, getHeight());
-        if (title == null) return 0;
-        Font f = Font.getFont(Font.FACE_SYSTEM, Font.STYLE_BOLD, Font.SIZE_MEDIUM);
-        g.setColor(0x003366);
-        g.fillRect(0, 0, Display.WIDTH, f.getHeight() + 4);
-        g.setColor(0xffffff);
-        g.setFont(f);
-        g.drawString(title, Display.WIDTH / 2, 2, Graphics.TOP | Graphics.HCENTER);
-        return f.getHeight() + 4;
+        int y = 0;
+        if (title != null) {
+            Font f = Font.getFont(Font.FACE_SYSTEM, Font.STYLE_BOLD, Font.SIZE_MEDIUM);
+            g.setColor(0x003366);
+            g.fillRect(0, 0, Display.WIDTH, f.getHeight() + 4);
+            g.setColor(0xffffff);
+            g.setFont(f);
+            g.drawString(title, Display.WIDTH / 2, 2, Graphics.TOP | Graphics.HCENTER);
+            y = f.getHeight() + 4;
+        }
+        if (ticker != null) {
+            // The ticker line stands still: its start is shown.
+            Font f = Font.getFont(Font.FACE_SYSTEM, Font.STYLE_PLAIN, Font.SIZE_SMALL);
+            g.setColor(0xffffcc);
+            g.fillRect(0, y, Display.WIDTH, f.getHeight() + 2);
+            g.setColor(0x000000);
+            g.setFont(f);
+            g.setClip(0, y, Display.WIDTH, f.getHeight() + 2);
+            g.drawString(ticker.getString(), 2, y + 1, Graphics.TOP | Graphics.LEFT);
+            g.setClip(0, 0, Display.WIDTH, Display.HEIGHT);
+            y += f.getHeight() + 2;
+        }
+        return y;
     }
 }

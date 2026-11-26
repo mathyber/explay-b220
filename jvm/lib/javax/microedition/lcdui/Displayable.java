@@ -10,6 +10,7 @@ public abstract class Displayable {
     CommandListener listener;
     String title;
     boolean fullScreen;
+    Ticker ticker;
 
     Displayable() {}
 
@@ -30,8 +31,8 @@ public abstract class Displayable {
 
     public String getTitle() { return title; }
     public void setTitle(String s) { title = s; go1Changed(); }
-    public Ticker getTicker() { return null; }
-    public void setTicker(Ticker t) {}
+    public Ticker getTicker() { return ticker; }
+    public void setTicker(Ticker t) { ticker = t; go1Changed(); }
 
     public boolean isShown() {
         return display != null && display.getCurrent() == this;
@@ -42,7 +43,7 @@ public abstract class Displayable {
     }
 
     public int getHeight() {
-        return fullScreen || commands.isEmpty() ? Display.HEIGHT : Display.HEIGHT - BAR;
+        return fullScreen || go1SoftCommands().isEmpty() ? Display.HEIGHT : Display.HEIGHT - BAR;
     }
 
     protected void sizeChanged(int w, int h) {}
@@ -58,7 +59,11 @@ public abstract class Displayable {
         paintCommands(g);
     }
 
+    /* Commands on the soft keys; a Form adds those of its focused item. */
+    Vector go1SoftCommands() { return commands; }
+
     Command commandFor(boolean right) {
+        Vector commands = go1SoftCommands();
         Command found = null;
         for (int i = 0; i < commands.size(); i++) {
             Command c = (Command) commands.elementAt(i);
@@ -87,7 +92,7 @@ public abstract class Displayable {
     }
 
     void paintCommands(Graphics g) {
-        if (fullScreen || commands.isEmpty()) return;
+        if (fullScreen || go1SoftCommands().isEmpty()) return;
         int top = Display.HEIGHT - BAR;
         g.setClip(0, top, Display.WIDTH, BAR);
         g.setColor(0x202020);
