@@ -1,8 +1,9 @@
 """Files for the memory card of a real B220 with the CUT firmware.
 
 python -m tools.build_phone_card [--out analysis/phone-card] [--jar game.jar ...] [--debug]
-Builds the programs and writes them into one folder; copy its contents to the
-root of the card. JARs go into JAVA\\ (already there are kept): the Java list
+Builds the programs into APPS\\ of one folder (the firmware lists every *.GO1 of
+E:\\APPS\\ by itself, no list file); copy the folder's contents to the root of
+the card. JARs go into JAVA\\ (already there are kept): the Java list
 shows every .jar in E:\\JAVA\\. --debug adds JAVALOG.GO1 (writes E:\\JAVA.LOG),
 MEMTEST.GO1 and FILES.GO1. Nothing is written to the emulator's card image.
 """
@@ -36,10 +37,14 @@ def build(out, jars=(), debug=False):
         library = Path(folder)/'JAVALIB.JAR'
         zip_directory(LIBRARY, library)
         files['JAVALIB.JAR'] = library.read_bytes()
+    # Programs go to APPS\ (the firmware lists every *.GO1 there and in the root by
+    # itself); their data (JAVALIB.JAR, JAVA\, *.TXT) stays in the root. Leftovers of
+    # the former layout are removed: a root copy of a program would be listed twice.
+    (out/'APPS').mkdir(exist_ok=True)
+    for old in ['APPS.LST', *(p.name for p in out.glob('*.GO1'))]:
+        (out/old).unlink(missing_ok=True)
     for name, data in files.items():
-        (out/name).write_bytes(data)
-    programs = [n for n in files if n.endswith('.GO1')]
-    (out/'APPS.LST').write_bytes(''.join(f'{n}\r\n' for n in programs).encode('ascii'))
+        (out/'APPS'/name if name.endswith('.GO1') else out/name).write_bytes(data)
     (out/'JAVA').mkdir(exist_ok=True)
     for jar in jars:
         shutil.copyfile(jar, out/'JAVA'/jar.name)
@@ -59,7 +64,7 @@ def main():
     print(f'{args.out}:')
     for name, data in files.items():
         print(f'  {name:12s} {len(data):>8}')
-    print('  APPS.LST, JAVA\\  (copy everything to the root of the card)')
+    print('  programs in APPS\\, data and JAVA\\ in the root (copy everything to the root of the card)')
 
 
 if __name__ == '__main__':

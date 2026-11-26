@@ -13,10 +13,13 @@ typedef struct {
     u32 magic,code,size,status,loads,pc,r[8],steps,checksum,event,mode,catalog,io_count;
 } State;
 #define ICON_PIXELS (GO1_ICON_SIZE*GO1_ICON_SIZE)
+/* The list is every *.GO1 in E:\APPS\ and in the root of the card, sorted by name. */
+#define MAX_APPS 32
+#define PATH_CHARS 48  /* UCS-2 path with its terminating zero: E:\APPS\ and a long name */
 typedef struct {
-    u32 count,selected; char names[16][13]; u8 has_icon[16];
-    u16 titles[16][GO1_TITLE_MAX+1];  /* UTF-16; titles[n][0]==0: show the file name */
-    u16 pixels[16][ICON_PIXELS]; u8 alpha[16][ICON_PIXELS];  /* RGB565 as stored (big-endian RAM) */
+    u32 count,selected; u16 paths[MAX_APPS][PATH_CHARS]; u8 name_at[MAX_APPS]; u8 has_icon[MAX_APPS];
+    u16 titles[MAX_APPS][GO1_TITLE_MAX+1];  /* UTF-16; titles[n][0]==0: show the file name */
+    u16 pixels[MAX_APPS][ICON_PIXELS]; u8 alpha[MAX_APPS][ICON_PIXELS];  /* RGB565 as stored (big-endian RAM) */
 } Catalog;
 #define CAT ((Catalog *)S->catalog)
 _Static_assert(sizeof(State)==80,"Must fit the original 81-byte board");
@@ -127,7 +130,12 @@ static void error(u32 status) {
     text(24,"SD APP ERROR",0xf800);
     char number[]={'0'+(char)status,0};
     text(50,number,0xffff);
-    text(90,S->catalog && CAT->count?CAT->names[CAT->selected]:"SD CARD",0xffe0);
+    if (S->catalog && CAT->count) {
+        const u16 *name=CAT->paths[CAT->selected]+CAT->name_at[CAT->selected];
+        u32 count=0,dev[2]={0,0};
+        while (count<64 && name[count]) count++;
+        FN(0x4cf433,Text)(dev,point(0,90),point(175,109),name,count,0,0xffe0,6,8,0);
+    } else text(90,"SD CARD",0xffe0);
     text(120,"F1: RELOAD",0xffff);
 }
 static int validate(const u8 *p,u32 size) {
@@ -151,15 +159,9 @@ static int validate(const u8 *p,u32 size) {
     }
     return 1;
 }
-static u32 open_card(const char *name) {
-    u16 path[16]={'E',':','\\',0};
-    u32 i=0;
-    while (name[i] && i<12) { path[i+3]=(u8)name[i]; i++; }
-    path[i+3]=0;
-    return FN(0x5edc5f,Open)(path,0x31,0,0);
-}
-static u8 *read_file(const char *name,u32 minimum,u32 maximum,u32 *length,u32 *reason) {
-    u32 handle=open_card(name);
+static u32 open_path(const u16 *path) { return FN(0x5edc5f,Open)(path,0x31,0,0); }
+static u8 *read_file(const u16 *path,u32 minimum,u32 maximum,u32 *length,u32 *reason) {
+    u32 handle=open_path(path);
     if (!handle) { *reason=1; return 0; }
     u32 size=0,actual=0;
     u32 result=FN(0x5ee59f,Size)(handle,&size);
@@ -177,14 +179,6 @@ static u8 *read_file(const char *name,u32 minimum,u32 maximum,u32 *length,u32 *r
     }
     return buffer;
 }
-static int filename(const char *s,u32 length) {
-    if (length<5 || length>12) return 0;
-    u32 dot=length-4;
-    if (dot<1 || dot>8 || s[dot]!='.' || s[dot+1]!='G' || s[dot+2]!='O' || s[dot+3]!='1') return 0;
-    for (u32 i=0;i<dot;i++)
-        if (!((s[i]>='A' && s[i]<='Z') || (s[i]>='0' && s[i]<='9') || s[i]=='_')) return 0;
-    return 1;
-}
 /* Application titles and icons (go1.h), read once per refresh with seek;
    the program itself stays on the card. */
 #define LIST_ICON_X 6
@@ -198,12 +192,6 @@ static void text_wide_at(u32 x,u32 y,const u16 *wide,u32 count,u32 color,u32 ali
     u32 dev[2]={0,0};
     FN(0x4cf433,Text)(dev,point(x,y),point(175,y+19),wide,count,0,color&65535,6,align,0);
 }
-static void text_at(u32 x,u32 y,const char *ascii,u32 color,u32 align) {
-    u16 buffer[65]; u32 count=0;
-    while (count<64 && ascii[count]) { buffer[count]=(u8)ascii[count]; count++; }
-    buffer[count]=0;
-    text_wide_at(x,y,buffer,count,color,align);
-}
 static u32 read_exact(u32 handle,void *buffer,u32 size) {
     u32 actual=0;
     return !FN(0x5ee49f,Read)(handle,buffer,size,&actual,0) && actual==size;
@@ -211,7 +199,7 @@ static u32 read_exact(u32 handle,void *buffer,u32 size) {
 static u32 seek_to(u32 handle,u32 at) { return !FN(0x5ee527,SeekFile)(handle,0,at,0); }
 static void load_extras(Catalog *catalog,u32 n) {
     catalog->has_icon[n]=0; catalog->titles[n][0]=0;
-    u32 handle=open_card(catalog->names[n]);
+    u32 handle=open_path(catalog->paths[n]);
     if (!handle) return;
     u8 head[32]; u32 size=0;
     if (!FN(0x5ee59f,Size)(handle,&size) && read_exact(handle,head,32) && be32(head)==GO1_MAGIC) {
@@ -255,7 +243,7 @@ static void menu(void) {
     clear_panel(); text_wide_at(0,4,header,sizeof(header)/2,0xffff,8);
     if (!S->catalog || !CAT->count) {
         text(54,"NO APPLICATIONS",0xffe0);
-        text(84,"APPS.LST",0xffff);
+        text(84,"E:\\APPS\\*.GO1",0xffff);
         text(120,"F1: REFRESH",0xffff);
         return;
     }
@@ -268,35 +256,66 @@ static void menu(void) {
         while (length<GO1_TITLE_MAX && CAT->titles[n][length]) length++;
         /* Capitals take rows +3..+11 of the text box: +2 centres them in the 20-row bar. */
         if (length) text_wide_at(LIST_TEXT_X,y+2,CAT->titles[n],length,color,TEXT_LEFT);
-        else text_at(LIST_TEXT_X,y+2,CAT->names[n],color,TEXT_LEFT);
+        else {
+            const u16 *name=CAT->paths[n]+CAT->name_at[n];
+            while (length<PATH_CHARS && name[length]) length++;
+            text_wide_at(LIST_TEXT_X,y+2,name,length,color,TEXT_LEFT);
+        }
         if (CAT->has_icon[n]) draw_icon(LIST_ICON_X,y+2,CAT->pixels[n],CAT->alpha[n]);
     }
 }
+/* SFS_FindFirstFile(pattern, data) returns the search handle, 0 when nothing
+   matches; SFS_FindNextFile(handle, data) returns 0 on a match. The firmware
+   find data is 556 bytes: attributes u16 at 0x14, size at 0x18, long name at 0x1c. */
+typedef u32 (*FindFirst)(const u16 *,u8 *);
+typedef u32 (*FindNext)(u32,u8 *);
+typedef u32 (*FindClose)(u32);
+static u32 lower(u32 c) { return c>='A' && c<='Z'?c+32:c; }
+static int before(const u16 *a,const u16 *b) {
+    for (;;a++,b++) {
+        u32 x=lower(*a),y=lower(*b);
+        if (x!=y || !x) return x<y;
+    }
+}
+/* Inserts folder+name in name order; titles and icons are read afterwards. */
+static void add_program(Catalog *catalog,const u16 *folder,const u16 *name) {
+    u32 f=0,l=0;
+    while (folder[f]) f++;
+    while (name[l]) l++;
+    if (!l || f+l>=PATH_CHARS || catalog->count>=MAX_APPS) return;
+    u32 at=catalog->count;
+    while (at && before(name,catalog->paths[at-1]+catalog->name_at[at-1])) {
+        for (u32 i=0;i<PATH_CHARS;i++) catalog->paths[at][i]=catalog->paths[at-1][i];
+        catalog->name_at[at]=catalog->name_at[at-1];
+        at--;
+    }
+    for (u32 i=0;i<f;i++) catalog->paths[at][i]=folder[i];
+    for (u32 i=0;i<=l;i++) catalog->paths[at][f+i]=name[i];
+    catalog->name_at[at]=(u8)f;
+    catalog->count++;
+}
+static void scan_folder(Catalog *catalog,const u16 *folder) {
+    static const u16 mask[]={'*','.','G','O','1',0};
+    u16 pattern[16]; u32 n=0;
+    while (folder[n]) { pattern[n]=folder[n]; n++; }
+    for (u32 i=0;i<6;i++) pattern[n+i]=mask[i];
+    u32 data[556/4];
+    u32 search=FN(0x5ee5c1,FindFirst)(pattern,(u8 *)data);
+    if (!search) return;
+    do {
+        if (!(*(const u16 *)((const u8 *)data+0x14)&0x10))  /* not a folder */
+            add_program(catalog,folder,(const u16 *)((const u8 *)data+0x1c));
+    } while (!FN(0x5ee8bb,FindNext)(search,(u8 *)data));
+    FN(0x5ee94b,FindClose)(search);
+}
 static void refresh(void) {
+    static const u16 apps[]={'E',':','\\','A','P','P','S','\\',0},root[]={'E',':','\\',0};
     release_all(); S->mode=0; S->status=0;
     Catalog *catalog=heap_alloc(sizeof(Catalog),"GO1V catalog");
     if (!catalog) { S->status=3; menu(); return; }
     catalog->count=0; catalog->selected=0; S->catalog=(u32)catalog;
-    u32 size=0,reason=0;
-    u8 *data=read_file("APPS.LST",1,224,&size,&reason);
-    if (!data) { S->status=reason; menu(); return; }
-    u32 pos=0;
-    while (pos<size) {
-        char name[13]; u32 count=0;
-        while (pos<size && data[pos]!='\r' && data[pos]!='\n') {
-            if (count>=12) { reason=5; break; }
-            name[count++]=(char)data[pos++];
-        }
-        if (reason) break;
-        while (pos<size && (data[pos]=='\r' || data[pos]=='\n')) pos++;
-        if (!count) continue;
-        name[count]=0;
-        if (!filename(name,count) || catalog->count>=16) { reason=5; break; }
-        for (u32 j=0;j<=count;j++) catalog->names[catalog->count][j]=name[j];
-        catalog->count++;
-    }
-    FN(0x6a5469,Free)(data);
-    if (reason) { catalog->count=0; S->status=reason; }
+    scan_folder(catalog,apps);
+    scan_folder(catalog,root);
     for (u32 n=0;n<catalog->count;n++) load_extras(catalog,n);
     menu();
 }
@@ -366,12 +385,6 @@ static void api_text_wide(u32 y,const u16 *wide,u32 color) {
     while (count<64 && wide[count]) count++;
     FN(0x4cf433,Text)(dev,point(0,y),point(175,y+19),wide,count,0,color&65535,6,8,0);
 }
-/* SFS_FindFirstFile(pattern, data) returns the search handle, 0 when nothing
-   matches; SFS_FindNextFile(handle, data) returns 0 on a match. The firmware
-   find data is 556 bytes: attributes u16 at 0x14, size at 0x18, long name at 0x1c. */
-typedef u32 (*FindFirst)(const u16 *,u8 *);
-typedef u32 (*FindNext)(u32,u8 *);
-typedef u32 (*FindClose)(u32);
 static void found(const u8 *data,Go1FindEntry *entry) {
     entry->attributes=*(const u16 *)(data+0x14);
     entry->size=*(const u32 *)(data+0x18);
@@ -534,7 +547,7 @@ static int load(void) {
     for (u32 i=0;i<8;i++) S->r[i]=0;
     clear_panel();
     u32 size=0,reason=0;
-    u8 *buffer=read_file(CAT->names[CAT->selected],16,GO1_MAX_FILE,&size,&reason);
+    u8 *buffer=read_file(CAT->paths[CAT->selected],16,GO1_MAX_FILE,&size,&reason);
     S->size=size;
     if (!buffer) { error(reason); return 0; }
     u32 sum=2166136261u;

@@ -45,12 +45,21 @@ def state(board):
     return result
 
 
+MAX_APPS,PATH_CHARS=32,48  # patches/sd_app.c Catalog: count, selected, paths[32][48] UCS-2, name_at[32]
+
+
 def catalog_state(board):
     pointer=state(board)['catalog']
-    if not pointer:return dict(count=0,selected=0,names=[])
+    if not pointer:return dict(count=0,selected=0,names=[],paths=[])
     count,selected=struct.unpack('>2I',bytes(board.uc.mem_read(pointer,8)))
-    if count>16:raise ValueError('Invalid catalog count')
-    return dict(count=count,selected=selected,names=[bytes(board.uc.mem_read(pointer+8+i*13,13)).split(b'\0')[0].decode('ascii') for i in range(count)])
+    if count>MAX_APPS:raise ValueError('Invalid catalog count')
+    paths=[]
+    for i in range(count):
+        raw=bytes(board.uc.mem_read(pointer+8+i*PATH_CHARS*2,PATH_CHARS*2))
+        end=next(k for k in range(0,len(raw),2) if raw[k:k+2]==b'\0\0')
+        paths.append(raw[:end].decode('utf-16-be'))
+    name_at=bytes(board.uc.mem_read(pointer+8+MAX_APPS*PATH_CHARS*2,count))
+    return dict(count=count,selected=selected,paths=paths,names=[p[n:] for p,n in zip(paths,name_at)])
 
 
 def checksum(data):

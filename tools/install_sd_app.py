@@ -1,4 +1,4 @@
-"""Install independent GO1V/GO1N programs and rebuild their on-card application catalog."""
+"""Install independent GO1V/GO1N programs into the root of the emulator card (the list builds itself)."""
 import argparse
 import hashlib
 import re
@@ -28,14 +28,14 @@ def application_name(source,name=None):
 
 
 def update_catalog(volume):
+    """The firmware lists every *.GO1 by itself (E:\APPS\ and the root): no list file."""
     # Programs of the former .B22 format (magics B22N/B22V) no longer load: drop them.
     for old in [e['name'] for e in volume.entries() if not e['directory'] and e['name'].endswith('.B22')]:
         volume.remove_file(old)
-    names=sorted(e['name'] for e in volume.entries() if not e['directory'] and e['name'].endswith('.GO1'))
-    if len(names)>16:raise ValueError('The current selector supports at most 16 applications')
-    if any(not re.fullmatch(r'[A-Z0-9_]{1,8}\.GO1',n) for n in names):
-        raise ValueError('Application file names must use ASCII 8.3 names')
-    volume.replace_file('APPS.LST',('\r\n'.join(names)+'\r\n').encode('ascii'))
+    if any(e['name']=='APPS.LST' and not e['directory'] for e in volume.entries()):
+        volume.remove_file('APPS.LST')  # the former list, no longer read
+    names=[e['name'] for e in volume.entries() if not e['directory'] and e['name'].endswith('.GO1')]
+    if len(names)>32:raise ValueError('The selector shows at most 32 applications')
 
 
 def program_bytes(source):
@@ -81,7 +81,7 @@ def main():
             result='examples ready'
         else:result=install(args.source,card,args.ensure,args.name)
     except (ValueError,OSError) as exc:parser.error(f'{exc}. Close the emulator before changing its SD image.')
-    print(f'{result}: {card} [APPS.LST]')
+    print(f'{result}: {card}')
 
 
 if __name__=='__main__':main()

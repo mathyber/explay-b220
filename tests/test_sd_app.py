@@ -46,12 +46,10 @@ class CardInstallTests(unittest.TestCase):
             install(ROOT/'apps/card_second.go1asm',card)
             volume=Fat16(card.read_bytes())
             entries={e['name']:e for e in volume.entries()}
-            self.assertEqual(set(entries),{'DEMO.GO1','SECOND.GO1','APPS.LST'})
+            self.assertEqual(set(entries),{'DEMO.GO1','SECOND.GO1'})
             for name,source in (('DEMO.GO1','card_demo.go1asm'),('SECOND.GO1','card_second.go1asm')):
                 e=entries[name];offset=volume.data+(e['cluster']-2)*volume.cluster_bytes
                 self.assertEqual(volume.image[offset:offset+e['size']],assemble((ROOT/'apps'/source).read_text()))
-            e=entries['APPS.LST'];offset=volume.data+(e['cluster']-2)*volume.cluster_bytes
-            self.assertEqual(volume.image[offset:offset+e['size']],b'DEMO.GO1\r\nSECOND.GO1\r\n')
 
     def test_replacing_application_keeps_other_files_and_reclaims_old_chain(self):
         volume=Fat16(create_image())
@@ -286,7 +284,7 @@ class NativeVmTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             library=Path(folder)/'JAVALIB.JAR'
             zip_directory(LIBRARY,library)
-            files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':build_vm(),
+            files={'E:\\JAVA.GO1':build_vm(),
                    'E:\\JAVALIB.JAR':library.read_bytes(),
                    'E:\\APP.JAR':build_app([ROOT/'apps/java/Hello.java'],'Hello')}
         event,calls=self.fixture(b'',files=files,budget=400000000)
@@ -311,14 +309,14 @@ class NativeVmTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             library=Path(folder)/'JAVALIB.JAR'
             zip_directory(LIBRARY,library)
-            files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':build_vm(),'E:\\JAVALIB.JAR':library.read_bytes(),
+            files={'E:\\JAVA.GO1':build_vm(),'E:\\JAVALIB.JAR':library.read_bytes(),
                    'E:\\JAVA\\Zeta Hello.jar':hello,'E:\\JAVA\\NOTES.TXT':b'not a game',
                    'E:\\JAVA\\Игра.JAR':hello,'E:\\APP.JAR':b'not used while JAVA has games'}
         event,calls=self.fixture(b'',files=files,budget=400000000)
         event(0xf021);event(0xfa1b)
         # Sorted by name, ".jar" hidden, no other files; the search is closed.
         self.assertEqual(calls['texts'][-3:],['Java','Zeta Hello','Игра'])
-        self.assertEqual(calls['find_closed'],[0x100])
+        self.assertEqual(calls['find_closed'],[0x100,0x101])  # the list's search of the root, then the JARs
         self.assertEqual(calls['timers'],[])
         event(0xfa02);event(0xfb02)  # down: second game selected
         self.assertEqual(calls['texts'][-3:],['Java','Zeta Hello','Игра'])
@@ -358,7 +356,7 @@ class NativeVmTests(unittest.TestCase):
             return out.getvalue()
         red=png((28,28),'P',(255,0,0,255))   # MIDlet-Icon, stored, scaled down to 16x16
         green=png((20,20),'RGBA',(0,255,0,255))   # icon field of MIDlet-1, deflated
-        files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':build_vm(),
+        files={'E:\\JAVA.GO1':build_vm(),
                'E:\\JAVA\\a_long_file_name.jar':jar('Manifest-Version: 1.0\r\nMIDlet-Name: Игра\r\n'
                                                     ' Тест\r\nMIDlet-Icon: /icon.png\r\nMIDlet-1: X, , Main\r\n',
                                                     {'icon.png':red},zipfile.ZIP_STORED),
@@ -378,11 +376,11 @@ class NativeVmTests(unittest.TestCase):
 
     def test_java_vm_says_where_to_put_jars(self):
         from tools.build_java_phone import build_vm
-        files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':build_vm()}
+        files={'E:\\JAVA.GO1':build_vm()}
         event,calls=self.fixture(b'',files=files,budget=400000000)
         event(0xf021);event(0xfa1b)
         self.assertEqual(calls['texts'][-4:],['Java','No games','Put .jar files into','E:\\JAVA\\'])
-        self.assertEqual(calls['find_closed'],[])
+        self.assertEqual(calls['find_closed'],[0x100])  # only the list's search of the root
 
     @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
     def test_java_vm_runs_a_midlet_with_keys(self):
@@ -392,7 +390,7 @@ class NativeVmTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             library=Path(folder)/'JAVALIB.JAR'
             zip_directory(LIBRARY,library)
-            files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':build_vm(),
+            files={'E:\\JAVA.GO1':build_vm(),
                    'E:\\JAVALIB.JAR':library.read_bytes(),
                    'E:\\APP.JAR':build_app([ROOT/'apps/java/Bounce.java'],'Bounce',True)}
         event,calls=self.fixture(b'',files=files,budget=2000000000)
@@ -429,7 +427,7 @@ class NativeVmTests(unittest.TestCase):
                 app=build_app([ROOT/f'jvm/iotests/{name}.java'],name)
                 jar=Path(folder)/'APP.JAR';jar.write_bytes(app)
                 expected=subprocess.run([str(host),'-cp',str(LIBRARY),'-jar',str(jar)],capture_output=True,text=True,timeout=300).stdout
-                files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':vm,'E:\\JAVALIB.JAR':library.read_bytes(),'E:\\APP.JAR':app}
+                files={'E:\\JAVA.GO1':vm,'E:\\JAVALIB.JAR':library.read_bytes(),'E:\\APP.JAR':app}
             event,calls=self.fixture(b'',files=files,budget=2000000000)
             event(0xf021);event(0xfa1b)
             for _ in range(600):
@@ -448,7 +446,7 @@ class NativeVmTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             library=Path(folder)/'JAVALIB.JAR'
             zip_directory(LIBRARY,library)
-            files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':build_vm(),
+            files={'E:\\JAVA.GO1':build_vm(),
                    'E:\\JAVALIB.JAR':library.read_bytes(),
                    'E:\\APP.JAR':build_app([ROOT/'jvm/iotests/KeyRelease.java'],'KeyRelease',True)}
         event,calls=self.fixture(b'',files=files,budget=2000000000)
@@ -474,7 +472,7 @@ class NativeVmTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             library=Path(folder)/'JAVALIB.JAR'
             zip_directory(LIBRARY,library)
-            files={'E:\\APPS.LST':b'JAVA.GO1\r\n','E:\\JAVA.GO1':build_vm(),
+            files={'E:\\JAVA.GO1':build_vm(),
                    'E:\\JAVALIB.JAR':library.read_bytes(),
                    'E:\\APP.JAR':build_app([ROOT/'jvm/iotests/RedKey.java',ROOT/'jvm/iotests/RedKeyStuck.java'],main,True)}
         event,calls=self.fixture(b'',files=files,budget=2000000000)
@@ -592,7 +590,7 @@ class NativeVmTests(unittest.TestCase):
         reset=event(0xfa1b)
         self.assertEqual((reset['r0'],reset['r1']),(72,80))
         self.assertIn('FROM SD CARD',calls['texts'])
-        self.assertEqual(calls['closed'],4)  # APPS.LST, an icon probe per program, the load
+        self.assertEqual(calls['closed'],3)  # an icon probe per program, the load
         self.assertEqual(event(0xf022)['code'],0)
         self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
 
@@ -601,12 +599,15 @@ class NativeVmTests(unittest.TestCase):
         for data,missing,short,status in ((valid,True,False,1),(b'x',False,False,2),
                                           (valid,False,True,4),(b'BAD!'+valid[4:],False,False,5)):
             with self.subTest(status=status):
-                event,calls=self.fixture(data,missing,short)
-                event(0xf021);result=event(0xfa1b)
+                files={'E:\\DEMO.GO1':data,'E:\\SECOND.GO1':assemble((ROOT/'apps/card_second.go1asm').read_text())}
+                event,calls=self.fixture(data,False,short,files=files)
+                event(0xf021)
+                if missing:files.pop('E:\\DEMO.GO1')  # listed, then removed from the card
+                result=event(0xfa1b)
                 self.assertEqual(result['status'],status)
                 self.assertEqual(result['code'],0)
-                # APPS.LST and one icon probe per existing program, then the load.
-                self.assertEqual(calls['closed'],2 if missing else 4)
+                # One icon probe per program, then the load (no close when the open fails).
+                self.assertEqual(calls['closed'],2 if missing else 3)
 
     def test_vm_budget_invalid_op_and_bounds(self):
         event,calls=self.fixture(assemble('forever: jmp forever'))
@@ -635,17 +636,27 @@ class NativeVmTests(unittest.TestCase):
         self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
         self.assertIn((0,(175<<16)|195,0),calls['rects'])
 
-    def test_selector_pages_and_rejects_invalid_catalog_paths(self):
-        names=[f'APP{i:02d}.GO1' for i in range(12)]
-        event,calls=self.fixture(b'',files={'E:\\APPS.LST':('\r\n'.join(names)+'\r\n').encode()})
-        event(0xf021)
-        for _ in range(11):result=event(0xfa02)
-        self.assertEqual(result['catalog_state']['selected'],11)
-        self.assertIn('APP11.GO1',calls['texts'])
-        for raw in (b'..\\X.GO1\n',b'123456789.GO1\n',b'DEMO.BIN\n'):
-            event,_=self.fixture(b'',files={'E:\\APPS.LST':raw})
-            result=event(0xf021)
-            self.assertEqual((result['status'],result['catalog_state']['count']),(5,0))
+    def test_selector_lists_the_apps_folder_and_the_root_sorted(self):
+        files={f'E:\\APP{i:02d}.GO1':b'' for i in (11,3,0,7,1,2,4,5,6,8,9,10)}
+        files.update({'E:\\APPS\\opera mini.go1':b'','E:\\APPS\\Browser.GO1':b'','E:\\NOTES.TXT':b'',
+                      'E:\\APPS\\README.TXT':b'','E:\\APPS\\'+'x'*45+'.GO1':b''})  # too long for the path
+        event,calls=self.fixture(b'',files=files)
+        result=event(0xf021)
+        names=[f'APP{i:02d}.GO1' for i in range(12)]+['Browser.GO1','opera mini.go1']
+        self.assertEqual(result['catalog_state']['names'],names)
+        self.assertEqual(result['catalog_state']['paths'][-2:],['E:\\APPS\\Browser.GO1','E:\\APPS\\opera mini.go1'])
+        self.assertEqual(result['status'],0)
+        for _ in range(13):result=event(0xfa02)
+        self.assertEqual(result['catalog_state']['selected'],13)
+        self.assertIn('opera mini.go1',calls['texts'])
+        self.assertEqual(len(calls['find_closed']),2)  # both searches are closed
+
+    def test_selector_keeps_at_most_32_programs_and_says_where_to_put_them(self):
+        event,_=self.fixture(b'',files={f'E:\\APPS\\P{i:02d}.GO1':b'' for i in range(40)})
+        self.assertEqual(event(0xf021)['catalog_state']['names'],[f'P{i:02d}.GO1' for i in range(32)])
+        event,calls=self.fixture(b'',files={'E:\\DEMO.BIN':b''})
+        self.assertEqual(event(0xf021)['catalog_state']['count'],0)
+        self.assertIn('E:\\APPS\\*.GO1',calls['texts'])
 
 
 if __name__=='__main__':unittest.main()
