@@ -896,6 +896,64 @@ def status_strip(image, output, free):
     return changes
 
 
+# Calendar app (month view, drawn by 0x5478ce; not the guicalendar.c control): the
+# month line "11 - 2026" is centred (font 3, align 8) in a rectangle made of the left
+# and right month areas of the layout table 0x6db31c: x0 of +0x2c, x1 of +0x3c, their
+# y 27..55 (the other mode: +0x34 and +0x44, y 27..49). Its glyphs fell on rows 37..45,
+# and the title paint clears rows 0..39 under the status strip. The four areas move
+# down; the weekdays (rows 54..73) and the dates below keep their places.
+CALENDAR_LAYOUT = 0x6db31c
+CALENDAR_MONTH_AREAS = ((0x2c, (27, 27, 77, 55)), (0x34, (29, 27, 76, 49)),
+                        (0x3c, (122, 27, 150, 55)), (0x44, (124, 27, 149, 49)))
+CALENDAR_MONTH_DOWN = 4                   # glyphs on rows 42..49: 9 free rows above and below
+
+
+def calendar_month_line(image, output):
+    changes = []
+    for offset, (x0, y0, x1, y1) in CALENDAR_MONTH_AREAS:
+        at = CALENDAR_LAYOUT+offset
+        if struct.unpack_from('>4H', image, at) != (x0, y0, x1, y1):
+            raise ValueError(f'Unexpected calendar month area at {at:#x}')
+        struct.pack_into('>4H', output, at, x0, y0+CALENDAR_MONTH_DOWN, x1, y1+CALENDAR_MONTH_DOWN)
+        changes.append(dict(start=hex(at), size=8, kind=f'calendar: month area {CALENDAR_MONTH_DOWN} px lower'))
+    return changes
+
+
+# Calculator: the window draws its face (tools/0, 176 x 174: input box rows 0..38, then
+# C / joystick / Del) from row 22 and its texts at fixed rows; none of it moved with the
+# status strip, so the title (rows 18..39) covered the input box and the numbers. The new
+# face (icons/tools/000.png: no digit keys) leaves room below, so the whole calculator
+# moves CALC_DOWN rows down: the face position, the white number area of the layout
+# table 0x70b2a4 (four equal entries) and the top/bottom of every text rectangle.
+CALC_DOWN = 18
+CALC_AREAS = tuple(0x70b2a8+8*k for k in range(4))
+CALC_AREA = (7, 25, 168, 60)
+CALC_ROWS = ((0x60c394, 0, 22, 'face top'),                     # movs r0, #22 -> strh y of the face
+             (0x60afc8, 1, 25, 'number top'), (0x60afd6, 0, 25, 'number top'),
+             (0x60afd0, 1, 50, 'number bottom'),
+             (0x60b07a, 1, 37, 'operation sign top'), (0x60b084, 7, 49, 'operation sign bottom'),
+             (0x60b118, 1, 37, 'previous number top'),
+             (0x60b120, 7, 49, 'previous number bottom, second line top'),
+             (0x60b1d2, 1, 61, 'second line sign bottom'), (0x60b25e, 1, 61, 'second line number bottom'),
+             (0x60b5ac, 1, 44, 'memory mark top'))
+
+
+def calculator_layout(image, output):
+    changes = []
+    x0, y0, x1, y1 = CALC_AREA
+    for at in CALC_AREAS:
+        if struct.unpack_from('>4H', image, at) != CALC_AREA:
+            raise ValueError(f'Unexpected calculator area at {at:#x}')
+        struct.pack_into('>4H', output, at, x0, y0+CALC_DOWN, x1, y1+CALC_DOWN)
+        changes.append(dict(start=hex(at), size=8, kind=f'calculator: number area {CALC_DOWN} px lower'))
+    for at, register, row, what in CALC_ROWS:
+        if struct.unpack_from('>H', image, at)[0] != 0x2000 | register << 8 | row:   # movs rN, #row
+            raise ValueError(f'Unexpected calculator code at {at:#x}')
+        struct.pack_into('>H', output, at, 0x2000 | register << 8 | row+CALC_DOWN)
+        changes.append(dict(start=hex(at), size=2, kind=f'calculator: {what} {CALC_DOWN} px lower'))
+    return changes
+
+
 def games_out_of_shortcut_list(image, output, free):
     from .thumb_asm import Thumb, bl_bytes
     for address, original in SHORTCUT_LIST_BYTES.items():
@@ -998,6 +1056,9 @@ def take_free(free, size, low):
     raise ValueError(f'No free ROM for {size} bytes')
 
 
+SJPG_TYPE, MB_TYPE = '0x20a', '0x1'
+
+
 def replace_icons(image, output, free, directory=ICONS):
     """icons/<module>/<index>.png (from tools.icon_studio) replace firmware images of the same size.
     An image that fits stays in its slot; a larger one moves to freed ROM and the module's offset
@@ -1026,8 +1087,8 @@ def replace_icons(image, output, free, directory=ICONS):
     jobs = []
     for key, (path, picture) in sorted(wanted.items()):
         entry = entries.get(key)
-        if not entry or entry['type'] not in ENCODERS:
-            raise ValueError(f'{path}: no MB or ABMP image {key[0]}/{key[1]} in the firmware')
+        if not entry or entry['type'] not in ENCODERS and entry['type'] != SJPG_TYPE:
+            raise ValueError(f'{path}: no MB, ABMP or SJPG image {key[0]}/{key[1]} in the firmware')
         if picture.size != (entry['width'], entry['height']):
             raise ValueError(f'{path}: {picture.size[0]}x{picture.size[1]}, the slot is {entry["width"]}x{entry["height"]}')
         address = int(entry['address'], 16)
@@ -1036,7 +1097,9 @@ def replace_icons(image, output, free, directory=ICONS):
         table = module+struct.unpack_from('>I', image, module+0x64)[0]
         if struct.unpack_from('>I', image, table+key[1]*4)[0] != address-module:
             raise ValueError(f'icon {key[0]}/{key[1]}: offset table does not point at the image')
-        jobs.append((key, entry, ENCODERS[entry['type']](picture), module, table))
+        # An SJPG picture (no JPEG encoder here) becomes an MB one: the record type changes.
+        encoder = ENCODERS[MB_TYPE if entry['type'] == SJPG_TYPE else entry['type']]
+        jobs.append((key, entry, encoder(picture), module, table))
     changes, placed = [], []
     # First every image that fits its slot: the unused tail of the slot becomes
     # free ROM (the record size follows), then the heavier ones move into it.
@@ -1044,6 +1107,9 @@ def replace_icons(image, output, free, directory=ICONS):
         address, size, index = int(entry['address'], 16), entry['size'], key[1]
         record = module+0x68+index*12
         name = f'icon {key[0]}/{key[1]}'
+        if entry['type'] == SJPG_TYPE:
+            struct.pack_into('>H', output, record+4, int(MB_TYPE, 16))
+            changes.append(dict(start=hex(record+4), size=2, kind=f'{name}: record type SJPG -> MB'))
         if len(data) <= size:
             output[address:address+size] = data+b'\xff'*(size-len(data))
             changes.append(dict(start=hex(address), size=size, kind=f'{name}: {len(data)} bytes in place of {size}'))
@@ -1079,6 +1145,8 @@ def build(image, icons=ICONS):
     changes += games_out_of_shortcut_list(image, output, free)
     changes += time_title_back(image, output, free)
     changes += status_strip(image, output, free)
+    changes += calendar_month_line(image, output)
+    changes += calculator_layout(image, output)
     changes += wait_animation(image, output, free)
     changes += green_options(image, output)
     changes += antialias_fonts(image, output, free)
@@ -1090,7 +1158,7 @@ def build(image, icons=ICONS):
         allowed.update(range(start, start+change['size']))
     if len(output) != len(image) or any(i not in allowed for i, (a, b) in enumerate(zip(image, output)) if a != b):
         raise ValueError('Changes outside declared regions')
-    steps = ['wallpapers', 'media library', 'social networks', 'SD Apps in the main menu', 'power-on animation', 'world time', 'Quick access without Games', 'time title', 'status strip', 'waiting dots', 'green options', 'font antialiasing']+(['icons'] if placed else [])
+    steps = ['wallpapers', 'media library', 'social networks', 'SD Apps in the main menu', 'power-on animation', 'world time', 'Quick access without Games', 'time title', 'status strip', 'calendar month line', 'calculator layout', 'waiting dots', 'green options', 'font antialiasing']+(['icons'] if placed else [])
     return bytes(output), dict(format='b220-cut', version=1, steps=steps, source_sha256=sha(image),
                                output_sha256=sha(output), size=len(output), changes=changes, icons=placed, free_rom=free,
                                free_rom_bytes=sum(f['size'] for f in free),
