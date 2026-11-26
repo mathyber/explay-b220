@@ -938,6 +938,52 @@ CALC_ROWS = ((0x60c394, 0, 22, 'face top'),                     # movs r0, #22 -
              (0x60b5ac, 1, 44, 'memory mark top'))
 
 
+# Tabbed windows (message boxes): their title stays on rows 0..21, without the strip,
+# but the page number "0/0" is drawn (0x1d0a9c, over the black picture 0x400002ab) in
+# the theme page rectangle, which the strip moved to rows 28..37; for tabbed windows
+# the code lifts it 7 rows (0x1d0a18, 0x1d0a1e: subs r0, #7), so it covered the tabs.
+# Lifting it 7 + STRIP rows puts it back at rows 3..12. Other windows do not call it.
+TAB_PAGE_LIFT = (0x1d0a18, 0x1d0a1e)
+
+
+def tab_page_number(image, output):
+    changes = []
+    for at in TAB_PAGE_LIFT:
+        if struct.unpack_from('>H', image, at)[0] != 0x3807:       # subs r0, #7
+            raise ValueError(f'Unexpected page number code at {at:#x}')
+        struct.pack_into('>H', output, at, 0x3800 | 7+STRIP)
+        changes.append(dict(start=hex(at), size=2, kind='tabbed windows: page number back in their title'))
+    return changes
+
+
+# Voice recorder: the time "00:00:00" is eight 10 x 18 pictures (module 0x13, digits and
+# colon) placed by the point table 0x6e1498: x 53 + 16 k, y 75. The last one ends on
+# column 174, against the screen edge. A step of 14 from x 60 ends on column 167, under
+# the "Ready" text; the time area (53, 75)-(175, 100) that is cleared still covers it.
+RECORDER_DIGITS = 0x6e1498
+RECORDER_DIGITS_OLD = [(53+16*k, 75) for k in range(8)]
+RECORDER_DIGITS_NEW = [(60+14*k, 75) for k in range(8)]
+
+
+# Its heading "Диктофон" is the first label (0xf015) of the window description 0x6e13c4:
+# (10, 0)-(100, 15), glyphs on rows 2..14, 3 rows above the volume "3" on the right.
+RECORDER_HEADING = 0x6e13d0
+RECORDER_HEADING_OLD, RECORDER_HEADING_DOWN = (10, 0, 100, 15), 3
+
+
+def recorder_time(image, output):
+    if [struct.unpack_from('>2H', image, RECORDER_DIGITS+4*k) for k in range(8)] != RECORDER_DIGITS_OLD:
+        raise ValueError('Unexpected recorder digit positions')
+    for k, (x, y) in enumerate(RECORDER_DIGITS_NEW):
+        struct.pack_into('>2H', output, RECORDER_DIGITS+4*k, x, y)
+    if struct.unpack_from('>4I', image, RECORDER_HEADING) != RECORDER_HEADING_OLD:
+        raise ValueError('Unexpected recorder heading')
+    x0, y0, x1, y1 = RECORDER_HEADING_OLD
+    struct.pack_into('>4I', output, RECORDER_HEADING, x0, y0+RECORDER_HEADING_DOWN, x1, y1+RECORDER_HEADING_DOWN)
+    return [dict(start=hex(RECORDER_DIGITS), size=32, kind='recorder: time digits closer, away from the edge'),
+            dict(start=hex(RECORDER_HEADING), size=16, kind=f'recorder: heading {RECORDER_HEADING_DOWN} px lower')]
+
+
 def calculator_layout(image, output):
     changes = []
     x0, y0, x1, y1 = CALC_AREA
@@ -1147,6 +1193,8 @@ def build(image, icons=ICONS):
     changes += status_strip(image, output, free)
     changes += calendar_month_line(image, output)
     changes += calculator_layout(image, output)
+    changes += recorder_time(image, output)
+    changes += tab_page_number(image, output)
     changes += wait_animation(image, output, free)
     changes += green_options(image, output)
     changes += antialias_fonts(image, output, free)
@@ -1158,7 +1206,7 @@ def build(image, icons=ICONS):
         allowed.update(range(start, start+change['size']))
     if len(output) != len(image) or any(i not in allowed for i, (a, b) in enumerate(zip(image, output)) if a != b):
         raise ValueError('Changes outside declared regions')
-    steps = ['wallpapers', 'media library', 'social networks', 'SD Apps in the main menu', 'power-on animation', 'world time', 'Quick access without Games', 'time title', 'status strip', 'calendar month line', 'calculator layout', 'waiting dots', 'green options', 'font antialiasing']+(['icons'] if placed else [])
+    steps = ['wallpapers', 'media library', 'social networks', 'SD Apps in the main menu', 'power-on animation', 'world time', 'Quick access without Games', 'time title', 'status strip', 'calendar month line', 'calculator layout', 'recorder time', 'tab page number', 'waiting dots', 'green options', 'font antialiasing']+(['icons'] if placed else [])
     return bytes(output), dict(format='b220-cut', version=1, steps=steps, source_sha256=sha(image),
                                output_sha256=sha(output), size=len(output), changes=changes, icons=placed, free_rom=free,
                                free_rom_bytes=sum(f['size'] for f in free),
