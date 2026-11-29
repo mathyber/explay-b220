@@ -21,6 +21,18 @@ static unsigned char host_ram[0x10000];
 #define ENTROPY_RAM host_ram
 #include "go1.h"
 #include "bearssl.h"  /* before the renames: its inline functions use the real ones */
+/* Each certificate signature computed (not found remembered or built in), with
+   TRACE_SIGS set: curve, hash length, issuer point and key, for the seed list. */
+static void trace_sig(const br_ec_public_key *pk, const void *hash, size_t hash_len, const void *sig, size_t sig_len, const unsigned char *key) {
+    if (!getenv("TRACE_SIGS")) return;
+    (void)hash; (void)sig;
+    fprintf(stderr, "verify curve %d hash %u sig %u point ", pk->curve, (unsigned)hash_len, (unsigned)sig_len);
+    for (size_t i = 1; i < 9 && i < pk->qlen; i++) fprintf(stderr, "%02x", pk->q[i]);
+    fprintf(stderr, " key ");
+    for (int i = 0; i < 16; i++) fprintf(stderr, "%02x", key[i]);
+    fputc('\n', stderr);
+}
+#define BROWSER_TRACE_SIG trace_sig
 
 /* browser.c brings its own C library functions: renamed here, the host's stay. */
 #define memcpy browser_memcpy
@@ -179,7 +191,8 @@ int main(int argc, char **argv) {
             }
             wait_page();
         } else if (!strcmp(c, "edit")) { u16 z = 0; print_utf8(edit, edit_len); (void)z; putchar('\n'); }
-        else if (!strcmp(c, "sigs")) printf("signatures verified %u, remembered %u, built in %u\n", sig_verified, sig_hits, sig_seeded);
+        else if (!strcmp(c, "sigs")) printf("signatures verified %u (P-384 %u), remembered %u, built in %u, suite %04x\n", sig_verified, sig_p384, sig_hits, sig_seeded,
+                                               (unsigned)sc.eng.session.cipher_suite);
         else if (!strcmp(c, "request")) { fwrite(request, 1, request_len, stdout); putchar('\n'); }
         else if (!strcmp(c, "cookies")) {
             for (u32 k = 0; k < COOKIE_MAX; k++)

@@ -10,9 +10,13 @@ sig_key() in browser.c.
 Input (analysis/toolchains, not in git): ccadb-intermediates.csv, Mozilla's
 intermediate certificates with PEM from
 https://ccadb.my.salesforce-sites.com/mozilla/PublicAllIntermediateCertsWithPEMCSV
-plus the roots in cacert.pem. Without the CSV the list is empty.
+plus the roots in cacert.pem, plus collected-intermediates.pem: the chains
+popular sites send now (new CAs reach the CSV late: Let's Encrypt's issuers
+under Root YE were missing). Without either file the list is empty.
 
-    python -m tools.build_sig_seed     # prints how many signatures were verified
+    python -m tools.build_sig_seed             # how many signatures were verified
+    python -m tools.build_sig_seed --collect   # add the chains of SITES (and any
+                                               # host names given) to the PEM file
 """
 import base64
 import csv
@@ -25,6 +29,17 @@ from emulator.board import ROOT
 TOOLCHAINS = ROOT/'analysis/toolchains'
 INTERMEDIATES = TOOLCHAINS/'ccadb-intermediates.csv'
 ROOTS = TOOLCHAINS/'cacert.pem'
+COLLECTED = TOOLCHAINS/'collected-intermediates.pem'
+SITES = ['letsencrypt.org', 'www.wikipedia.org', 'news.ycombinator.com', 'www.cloudflare.com', 'www.google.com',
+         'github.com', 'example.org', 'ya.ru', 'habr.com', 'lenta.ru', 'www.bbc.com', 'mail.ru', 'vk.com',
+         'duckduckgo.com', 'www.reddit.com', 'stackoverflow.com', 'www.youtube.com', 'www.amazon.com',
+         'www.microsoft.com', 'www.apple.com', 'www.mozilla.org', 'archive.org', 'www.gnu.org', 'www.kernel.org',
+         'www.python.org', 'rutracker.org', 'www.kinopoisk.ru', 'www.ozon.ru', 'www.avito.ru', 'dzen.ru',
+         'www.gismeteo.ru', 'ria.ru', 'www.rbc.ru', 'pikabu.ru', 'www.drom.ru', 'www.4pda.to', 'xkcd.com',
+         'www.openstreetmap.org', 'www.whatsapp.com', 'telegram.org', 'www.twitch.tv', 'www.instagram.com',
+         'twitter.com', 'x.com', 'www.facebook.com', 'www.netflix.com', 'www.spotify.com', 'www.wordpress.com',
+         'medium.com', 'www.tumblr.com', 'www.imdb.com', 'www.nytimes.com', 'www.theguardian.com',
+         'www.cnn.com', 'www.bing.com', 'www.yahoo.com', 'www.ebay.com', 'www.aliexpress.com', 'www.baidu.com']
 CURVES = {'secp256r1': 23, 'secp384r1': 24, 'secp521r1': 25}  # BearSSL curve ids
 HASHES = {'sha256': 32, 'sha384': 48, 'sha512': 64}
 
@@ -49,16 +64,20 @@ def key_for(issuer_point, curve, hash_name, tbs, signature):
 def seeds(now=None):
     """Sorted 16-byte keys of every ECDSA signature on a current Mozilla
     intermediate that verifies with the key of a certificate named as its issuer."""
-    if not INTERMEDIATES.exists():
+    if not INTERMEDIATES.exists() and not COLLECTED.exists():
         return []
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     now = now or datetime.datetime.now(datetime.timezone.utc)
     csv.field_size_limit(1 << 30)
-    with open(INTERMEDIATES, encoding='utf-8', newline='') as handle:
-        rows = list(csv.DictReader(handle))
+    rows = []
+    if INTERMEDIATES.exists():
+        with open(INTERMEDIATES, encoding='utf-8', newline='') as handle:
+            rows = list(csv.DictReader(handle))
     intermediates = [c for row in rows for c in certificates_in(row.get('PEM Info', ''))]
+    if COLLECTED.exists():
+        intermediates += list(certificates_in(COLLECTED.read_text(encoding='ascii')))
     pool = intermediates + (list(certificates_in(ROOTS.read_text(encoding='utf-8'))) if ROOTS.exists() else [])
     by_subject = {}
     for certificate in pool:
@@ -93,6 +112,43 @@ def c_source(keys):
             f'const unsigned browser_seed_count = {len(keys)};\n')
 
 
+def collect(hosts):
+    """Appends the certificates after the first (the site's own) of each
+    host's chain to COLLECTED; returns how many were new."""
+    import socket
+    import ssl
+    known = set(re.findall(r'-----BEGIN CERTIFICATE-----(.+?)-----END', COLLECTED.read_text(encoding='ascii'), re.S)
+                ) if COLLECTED.exists() else set()
+    known = {''.join(k.split()) for k in known}
+    context = ssl.create_default_context()
+    context.check_hostname = False  # only the chain the server sends is wanted, not its verdict
+    context.verify_mode = ssl.CERT_NONE
+    added = []
+    for host in hosts:
+        try:
+            with socket.create_connection((host, 443), timeout=10) as raw:
+                with context.wrap_socket(raw, server_hostname=host) as tls:
+                    chain = tls.get_unverified_chain()
+        except (OSError, ssl.SSLError) as exc:
+            print(f'{host}: {exc}')
+            continue
+        for der in chain[1:]:
+            text = base64.b64encode(der).decode()
+            if text not in known:
+                known.add(text)
+                added.append(text)
+    if added:
+        with open(COLLECTED, 'a', encoding='ascii') as out:
+            for text in added:
+                lines = '\n'.join(text[i:i+64] for i in range(0, len(text), 64))
+                out.write(f'-----BEGIN CERTIFICATE-----\n{lines}\n-----END CERTIFICATE-----\n')
+    return len(added)
+
+
 if __name__ == '__main__':
+    import sys
+    if '--collect' in sys.argv:
+        extra = [a for a in sys.argv[1:] if a != '--collect']
+        print(f'{collect(SITES + extra)} new intermediate certificates in {COLLECTED}')
     found = seeds()
     print(f'{len(found)} pre-verified intermediate signatures ({len(found)*16} bytes)')

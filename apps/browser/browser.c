@@ -1626,7 +1626,7 @@ static void seed_store(void) {
 #define SIG_CACHE 256
 static const u16 sigs_path[] = {'E', ':', '\\', 'B', 'R', 'O', 'W', 'S', 'E', 'R', '\\', 'S', 'I', 'G', 'S', '.', 'B', 'I', 'N', 0};
 static u8 sig_cache[SIG_CACHE][16];
-static u32 sig_count, sig_next, sig_hits, sig_verified, sig_seeded;  /* counters for tests */
+static u32 sig_count, sig_next, sig_hits, sig_verified, sig_seeded, sig_p384;  /* counters for tests */
 /* Intermediate certificate signatures verified at build time (tools/build_sig_seed.py),
    sorted: a CA's own signature is the same for all its sites, so even the first
    visit skips it (an ECDSA P-384 verify is about 12 s on the phone). */
@@ -1690,6 +1690,10 @@ static uint32_t cached_ecdsa(const br_ec_impl *impl, const void *hash, size_t ha
     if (seeded(key)) { sig_seeded++; return 1; }
     for (u32 i = 0; i < sig_count; i++) if (!memcmp(sig_cache[i], key, 16)) { sig_hits++; return 1; }
     sig_verified++;
+    if (pk->curve == BR_EC_secp384r1) sig_p384++;
+#ifdef BROWSER_TRACE_SIG
+    BROWSER_TRACE_SIG(pk, hash, hash_len, sig, sig_len, key);
+#endif
     uint32_t ok = br_ecdsa_vrfy_asn1_get_default()(impl, hash, hash_len, pk, sig, sig_len);
     if (ok) sigs_store(key);
     return ok;
@@ -2253,6 +2257,21 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
         stir(ENTROPY_RAM, 0x10000);  /* MMI task stacks and queues */
         stir_time();
         br_ssl_client_init_full(&sc, &xc, browser_anchors, browser_anchor_count);
+        /* ChaCha20-Poly1305 first: on the phone it is about 5 times cheaper than
+           AES-GCM (TLSBENCH: 0.12 s against 0.69 s for 16 KB), and servers that
+           honour the client's order (Cloudflare, Google) pick it. */
+        static const uint16_t suites[] = {
+            BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+            BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+            BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
+            BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA, BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+            BR_TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA, BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+            BR_TLS_RSA_WITH_AES_128_GCM_SHA256, BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
+            BR_TLS_RSA_WITH_AES_128_CBC_SHA256, BR_TLS_RSA_WITH_AES_128_CBC_SHA,
+            BR_TLS_RSA_WITH_AES_256_CBC_SHA,
+        };
+        br_ssl_engine_set_suites(&sc.eng, suites, sizeof(suites)/sizeof(suites[0]));
         /* Certificate signatures: remembered once verified (see cached_ecdsa). */
         br_x509_minimal_set_ecdsa(&xc, br_ssl_engine_get_ec(&sc.eng), cached_ecdsa);
         sigs_load();
