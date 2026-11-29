@@ -202,7 +202,7 @@ RMS на карте, `Connector` (сокеты и HTTP через сеть пр�
 - формы, cookies, gzip;
 - закладки, ввод по-русски.
 
-Без CSS и картинок ([BROWSER_GO1_RU.md](BROWSER_GO1_RU.md)). Исходная цель
+Без CSS и картинок ([klavisch-browser](https://github.com/mathyber/klavisch-browser)). Исходная цель
 с CSS и картинками — [BROWSER_RU.md](BROWSER_RU.md).
 
 ## Настоящий телефон (с 2026-11-14)

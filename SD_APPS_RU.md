@@ -18,7 +18,7 @@
 есть восемь регистров, арифметика, условные переходы, рисование и события клавиш.
 Позже появились нативные программы **GO1N** (машинный код ARM/Thumb с API
 загрузчика, раздел ниже). Так устроены:
-- браузер [BROWSER.GO1](BROWSER_GO1_RU.md);
+- браузер [BROWSER.GO1](https://github.com/mathyber/klavisch-browser);
 - Java-машина `JAVA.GO1`, которая запускает J2ME-игры ([J2ME_RU.md](J2ME_RU.md)).
 
 ## Запуск
@@ -217,11 +217,11 @@ yield wait
   через FAT-драйвер прошивки.
 
   Пример программы — [apps/card_nettest.c](apps/card_nettest.c), она делает HTTP-запрос к
-  example.org. Полный пример — [браузер с HTTPS](BROWSER_GO1_RU.md).
+  example.org. Полный пример — [браузер с HTTPS](https://github.com/mathyber/klavisch-browser).
 * Копирование структур clang компилирует в вызовы `__aeabi_memcpy*`/`__aeabi_memset*`.
   В compiler-rt Zig на их месте заглушки-ловушки (бесконечный цикл `b .`), поэтому
   программа, которая копирует структуры, должна определить их сама — как в
-  [apps/browser/browser.c](apps/browser/browser.c).
+  [src/browser.c](https://github.com/mathyber/klavisch-browser/blob/main/src/browser.c) в klavisch-browser.
 * `alloc` возвращает 0, если блок не помещается. Сам аллокатор прошивки в этом
   случае перезагружает телефон, поэтому загрузчик заранее обходит пул
   ([Память B220](MEMORY_RU.md)). Все выделения загрузчика идут так же.

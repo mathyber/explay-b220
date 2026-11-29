@@ -16,21 +16,26 @@ from emulator.firmware import ROOT
 from .build_native_app import compile_native
 
 DEFAULT_OUT = ROOT/'analysis/phone-card'
+# The browser lives in its own repository (https://github.com/mathyber/klavisch-browser),
+# next to this one: its build/BROWSER.GO1 is copied when it exists.
+BROWSER = ROOT.parent/'klavisch-browser/build/BROWSER.GO1'
 
 
 def build(out, jars=(), debug=False):
-    from .build_browser import build as build_browser
     from .build_editor import build as build_editor
     from .build_java_phone import build_vm, zip_directory
     from .build_jvm import LIBRARY, build_library
     out.mkdir(parents=True, exist_ok=True)
     files = {
         'JAVA.GO1': build_vm(),
-        'BROWSER.GO1': build_browser()[0],
         'BENCH.GO1': compile_native(ROOT/'apps/card_bench.c'),
         'SNAKE.GO1': compile_native(ROOT/'apps/card_snake.c'),
         'EDITOR.GO1': build_editor(),
     }
+    if BROWSER.exists():
+        files['BROWSER.GO1'] = BROWSER.read_bytes()
+    else:
+        print(f'No {BROWSER}: build it in klavisch-browser (python -m tools.build_browser)')
     if debug:
         files['JAVALOG.GO1'] = build_vm(defines=['JVM_PHONE_LOG'], title='Java журнал')
         files['MEMTEST.GO1'] = compile_native(ROOT/'apps/card_memtest.c')

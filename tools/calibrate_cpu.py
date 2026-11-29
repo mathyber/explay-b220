@@ -2,7 +2,8 @@
 
 python -m tools.calibrate_cpu [--write]
 
-Runs BENCH.GO1 (apps/card_bench.c) and TLSBENCH.GO1 (apps/tls_bench.c) on an
+Runs BENCH.GO1 (apps/card_bench.c) and TLSBENCH.GO1 (bench/tls_bench.c of
+https://github.com/mathyber/klavisch-browser, built there) on an
 ARMv4T model (Unicorn TI925T) with the original PS in NOR, counts the cost
 features of every executed instruction (emulator/cpu_cost.py) between the
 programs' api->ms() calls, and fits the feature weights and the clock so that
@@ -28,7 +29,7 @@ from emulator import cpu_cost
 PROFILE = ROOT/'emulator/profiles/b220-l7a.json'
 
 # Measured on the phone. Seconds per batch: the work between two api->ms()
-# calls of one test (see apps/card_bench.c and apps/tls_bench.c).
+# calls of one test (see apps/card_bench.c and klavisch-browser's bench/tls_bench.c).
 PHONE = {
     # BENCH.GO1 2026-11-14: int 1411k rounds/s, copy 4584 KB/s.
     'int': 1/1411.0,                   # 1000 rounds
@@ -182,7 +183,8 @@ def fit(observations, free):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bench', type=Path, help='BENCH.GO1; default: build apps/card_bench.c')
-    parser.add_argument('--tls', type=Path, help='TLSBENCH.GO1; default: build apps/tls_bench.c')
+    parser.add_argument('--tls', type=Path, default=ROOT.parent/'klavisch-browser/build/TLSBENCH.GO1',
+                        help='TLSBENCH.GO1 (default: klavisch-browser next to this repository, python -m tools.build_tls_bench there)')
     parser.add_argument('--write', action='store_true', help='Store the fitted costs in the profile')
     args = parser.parse_args()
     if args.bench:
@@ -190,11 +192,9 @@ def main():
     else:
         from .build_native_app import compile_native
         bench = compile_native(ROOT/'apps/card_bench.c')
-    if args.tls:
-        tls = args.tls.read_bytes()
-    else:
-        from .build_tls_bench import build
-        tls = build()
+    if not args.tls.exists():
+        parser.error(f'{args.tls} is missing: build it in klavisch-browser (python -m tools.build_tls_bench)')
+    tls = args.tls.read_bytes()
     features = {**bench_batches(bench), **tls_steps(tls)}
     observations = {name: (features[name], seconds) for name, seconds in PHONE.items() if seconds}
     flash_measured = any(PHONE[k] for k in ('fstr', 'fstrf', 'fcopy', 'fsmall'))

@@ -32,7 +32,9 @@ Opera Mini 4.2/4.4 работает (медленно, GPRS), «Газила» �
    .\.venv\Scripts\python.exe -m tools.setup_arm_toolchain
    .\.venv\Scripts\python.exe -m tools.setup_reverse_tools
    ```
-   Для браузера ещё BearSSL и `cacert.pem` — [BROWSER_GO1_RU.md](BROWSER_GO1_RU.md).
+   Браузер `BROWSER.GO1` собирается в своём репозитории
+   [klavisch-browser](https://github.com/mathyber/klavisch-browser), рядом с этим (`..\klavisch-browser`); сборка карты
+   берёт оттуда готовый `build\BROWSER.GO1`.
 4. **`Build B220 PAC.cmd`** — всё для телефона одним щелчком: недостающие шаги,
    свежие CUT и `B220_CUT.pac`, файлы карты (`.jar` из папки `jars\` — в `JAVA\`), в
    конце открывает папку с PAC. **`Start B220 CUT.cmd`** собирает недостающие шаги
@@ -81,7 +83,7 @@ NV (калибровка, IMEI, настройки) не трогается. П�
 | `APPS\JAVA.GO1` | Java-машина: список `.jar` из `E:\JAVA\`, запуск MIDlet |
 | `JAVALIB.JAR` | библиотека классов Java (CLDC/MIDP), нужна `JAVA.GO1` |
 | `JAVA\*.jar` | игры и приложения J2ME (сюда же кладите свои) |
-| `APPS\BROWSER.GO1` | браузер с HTTPS ([BROWSER_GO1_RU.md](BROWSER_GO1_RU.md)) |
+| `APPS\BROWSER.GO1` | браузер с HTTPS ([klavisch-browser](https://github.com/mathyber/klavisch-browser)) |
 | `APPS\BENCH.GO1` | замер скорости, результат дописывается в `E:\BENCH.TXT` |
 | `APPS\SNAKE.GO1` | полноэкранная «Змейка» в стиле Nokia: зелёный фон, чёрная змея |
 | `APPS\EDITOR.GO1` | текстовый редактор TXT / Markdown: русский ввод, поиск, сохранение |
@@ -283,7 +285,7 @@ go1_u32 go1_main(const Go1Api *program_api, go1_u32 message, go1_u32 parameter) 
   пишите без `blx`, `clz` и CP15 и возвращайтесь через `bx lr`.
 - Копирование структур компилятор превращает в `__aeabi_memcpy`, а в compiler-rt
   на его месте заглушка-ловушка: копируйте поля или определите свой `memcpy`
-  (как в [apps/browser/browser.c](apps/browser/browser.c)).
+  (как в [src/browser.c](https://github.com/mathyber/klavisch-browser/blob/main/src/browser.c) в klavisch-browser).
 - Быстрая проверка без телефона — `tests.test_sd_app` (программа выполняется в
   Unicorn на модели ARMv4T с подменёнными вызовами прошивки), полная — в
   эмуляторе на прошивке CUT.
@@ -327,7 +329,7 @@ F2 возвращает из программы к списку.
 сохраняя прошивку. [Запуск, примеры и установка](SD_APPS_RU.md).
 Среди программ есть **браузер с HTTPS** (TLS 1.2, сертификаты Mozilla, поиск
 DuckDuckGo, формы, cookies, сжатые страницы, ввод по-русски):
-[сборка, управление и ограничения](BROWSER_GO1_RU.md).
+[сборка, управление и ограничения](https://github.com/mathyber/klavisch-browser).
 **Интернет через Bluetooth:** браузер, Java и тест сети ходят в сеть через ПК
 («Настройки → Bluetooth → Интернет через ПК» на телефоне и программа «B220 Интернет» на ПК), [настройка и протокол](BT_NET_RU.md),
 [найденный в прошивке клиент SPP](BT_SPP_RU.md).
