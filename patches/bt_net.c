@@ -25,15 +25,17 @@
 
    Frames, both directions: u8 type, u8 id, u16 payload length (big-endian),
    payload. Phone -> PC: 01 HELLO "GO1BT" version window, 02 DNS id host,
-   03 CONNECT id ipv4 port, 04 DATA id bytes, 05 CLOSE id, 06 ACK id u16.
+   03 CONNECT id ipv4 port, 04 DATA id bytes, 05 CLOSE id, 06 ACK id u32
+   (bytes of the connection the program has read so far, in total: a lost
+   ACK is healed by the next one, repeated every second while waiting).
    PC -> phone: 81 HELLO "GO1BT" version, 82 DNS id ipv4 (0 = failed),
    83 CONNECTED id status (0 = ok), 84 DATA id bytes, 85 CLOSED id reason. */
 
-#define BT_VERSION 1
+#define BT_VERSION 2
 #define BT_CONNS 4
 #define BT_WINDOW 1024u     /* 4 windows + frame headers stay below the 5120-byte FIFO */
 #define BT_MAX_DATA 512u
-#define BT_TX 4096u
+#define BT_TX 2048u        /* Opera loads classes into the same Static Byte Heap: keep BtNet small */
 #define BT_IN (BT_MAX_DATA+4u)
 #define BT_HOSTS 4
 #define BT_HOST_MAX 63
@@ -60,7 +62,7 @@ typedef u32 (*BtInsert)(u32,u32,u32,const void *,u32);
 enum { BT_OFF, BT_LINKING, BT_HELLO, BT_READY };
 enum { BC_FREE, BC_OPEN, BC_CONNECTING, BC_CONNECTED, BC_PEER_CLOSED, BC_FAILED };
 
-typedef struct { u32 state,id,head,count,unacked,up,down; u8 ring[BT_WINDOW]; } BtConn;
+typedef struct { u32 state,id,head,count,unacked,up,down,taken,ack_time; u8 ring[BT_WINDOW]; } BtConn;
 typedef struct { char host[BT_HOST_MAX+1]; u32 state,ip,id,since; } BtHost;  /* state 0 free, 1 asked, 2 answered */
 typedef struct {
     u32 state,since,asked,connect_time,generation,dns_id;
@@ -69,6 +71,9 @@ typedef struct {
     volatile u32 chunk_head,chunk_lost;  /* written by bt_event in the Bluetooth task */
     volatile u32 link_answers,link_result;  /* connect confirmations and the last result */
     u32 link_logged;
+    volatile u32 events,event_id,event_arg;  /* other firmware events, e.g. disconnect with its reason */
+    u32 events_logged,rx_total,tx_total,writes,stats_time,stats_rx,stats_tx;
+    char line[128],text[112];  /* log lines: kept off the stack, which is deep in a Java program */
     u32 chunk_tail,chunk_taken,mirror;   /* mirror: firmware write index after the last taken chunk */
     volatile u32 chunk_len[BT_CHUNKS];
     u8 address[6],pad[2]; /* the computer being connected */
@@ -145,9 +150,13 @@ static char *bt_num(char *p,u32 v) {
     while (n) *p++=d[--n];
     return p;
 }
+static char *bt_hex(char *p,u32 v) {
+    for (int i=28;i>=0;i-=4) *p++="0123456789abcdef"[v>>i&15];
+    return p;
+}
 static void bt_log2(const char *what,u32 value) {
     static const char *const names[]={"off","linking","hello","ready"};
-    char line[128],*p=line;
+    char *line=NET->line,*p=line;
     p=bt_num(p,api_ms()); p=bt_put(p," ");
     p=bt_put(p,names[NET->state&3]);
     p=bt_put(p," L"); p=bt_num(p,BT_LINK);
@@ -218,6 +227,7 @@ static void bt_flush(void) {
             return;
         }
         n->refused=0;
+        n->tx_total+=sent; n->writes++;
         n->tx_head=(n->tx_head+sent)%BT_TX;
         n->tx_count-=sent;
     }
@@ -360,6 +370,7 @@ static void bt_receive(void) {
         if (count>room) count=room;
         bt_copy(n->in+n->in_count,(const u8 *)(ptr+n->chunk_taken),count);
         n->in_count+=count;
+        n->rx_total+=count;
         n->chunk_taken+=count;
         if (n->chunk_taken==len) {
             n->chunk_taken=0;
@@ -388,12 +399,49 @@ static u32 bt_pick(void) {
     return 0;
 }
 
+/* ACK: everything read so far. Repeated by bt_pump while the connection waits. */
+static void bt_ack(BtConn *c) {
+    if (NET->state!=BT_READY) return;
+    u8 a[4]={(u8)(c->taken>>24),(u8)(c->taken>>16),(u8)(c->taken>>8),(u8)c->taken};
+    if (bt_frame(6,c->id,a,4)) { c->unacked=0; c->ack_time=api_ms(); bt_flush(); }
+}
+
+/* Every 10 s while linked, when something moved: bytes both ways, FIFO
+   indexes, and per connection bytes down / waiting in the ring / read. */
+static void bt_stats(u32 now) {
+    BtNet *n=NET;
+    if (now-n->stats_time<10000) return;
+    n->stats_time=now;
+    char *line=n->text,*p=line;
+    p=bt_put(p,"rx "); p=bt_num(p,n->rx_total);
+    p=bt_put(p," tx "); p=bt_num(p,n->tx_total);
+    p=bt_put(p," w "); p=bt_num(p,n->writes);
+    p=bt_put(p," fifo "); p=bt_num(p,BT_SPP[4]); p=bt_put(p,"/"); p=bt_num(p,BT_SPP[5]);
+    p=bt_put(p," f "); p=bt_hex(p,BT_SPP[7]);
+    for (u32 i=0;i<BT_CONNS;i++) {
+        BtConn *c=&n->conns[i];
+        if (c->state==BC_FREE || p-line>80) continue;
+        p=bt_put(p," #"); p=bt_num(p,c->id); p=bt_put(p,":"); p=bt_num(p,c->down);
+        p=bt_put(p,"/"); p=bt_num(p,c->count); p=bt_put(p,"/"); p=bt_num(p,c->taken);
+    }
+    *p=0;
+    if (n->rx_total==n->stats_rx && n->tx_total==n->stats_tx) return;  /* quiet: nothing new */
+    n->stats_rx=n->rx_total; n->stats_tx=n->tx_total;
+    bt_log(line);
+}
+
 static void bt_pump(void) {
     BtNet *n=NET;
     u32 now=api_ms();
     if (!n || n->state==BT_OFF) return;
     if (BT_LINK!=n->last_link) { n->last_link=BT_LINK; bt_log(n->last_link?"link up":"link down"); }
     if (n->link_answers!=n->link_logged) { n->link_logged=n->link_answers; bt_log2("link answer",n->link_result); }
+    if (n->events!=n->events_logged) {
+        n->events_logged=n->events;
+        char *line=n->text,*p=bt_put(line,"event ");
+        p=bt_hex(p,n->event_id); p=bt_put(p," "); p=bt_hex(p,n->event_arg); *p=0;
+        bt_log(line);
+    }
     if (!BT_LINK) {
         if (n->state!=BT_LINKING) { bt_reset(BT_OFF); return; }  /* link lost */
         if (now-n->since>60000) { bt_log("no link for 60 s"); n->state=BT_OFF; return; }
@@ -427,6 +475,13 @@ static void bt_pump(void) {
     }
     bt_flush();
     bt_receive();
+    if (n->state==BT_READY) {
+        for (u32 i=0;i<BT_CONNS;i++) {
+            BtConn *c=&n->conns[i];
+            if (c->state==BC_CONNECTED && c->count<BT_WINDOW/2 && now-c->ack_time>1000) bt_ack(c);
+        }
+        bt_stats(now);
+    }
     bt_flush();
     /* A TCP connect to a dead server takes the PC up to ~21 s to fail. */
     if (n->state==BT_READY && n->waiting && api_ms()-n->waiting>30000) {
@@ -449,7 +504,14 @@ static void bt_event(const u32 *event) {
     /* Connect confirmation (0x5f46b0): result byte, 0 = linked. A refused
        link (lost pairing key, no SPP service) shows here in the log. */
     if (event[0]==0x100c0004u) { n->link_result=event[1]>>24; n->link_answers++; return; }
-    if (event[0]!=0x100c0002u) return;
+    if (event[0]!=0x100c0002u) {
+        /* Logged by bt_pump: 0x100c0005 is the disconnect, its first byte the
+           reason. 0x100c0003 comes after every write: not logged (a log line
+           takes ~30 ms on the phone). */
+        if (event[0]==0x100c0003u) return;
+        n->event_id=event[0]; n->event_arg=event[1]; n->events++;
+        return;
+    }
     u32 head=n->chunk_head;
     if (event[1]>>24 || head-n->chunk_tail>=BT_CHUNKS) { n->chunk_lost=1; return; }
     n->chunk_len[head%BT_CHUNKS]=event[2];
@@ -524,7 +586,7 @@ static u32 bt_tcp_open(void) {
         if (c->state!=BC_FREE) continue;
         n->generation=n->generation%63+1;
         c->id=n->generation<<2|i;
-        c->state=BC_OPEN; c->head=c->count=c->unacked=c->up=c->down=0;
+        c->state=BC_OPEN; c->head=c->count=c->unacked=c->up=c->down=c->taken=c->ack_time=0;
         return 0x100|c->id;
     }
     return 0;
@@ -572,11 +634,9 @@ static u32 bt_tcp_recv(u32 handle,void *buffer,u32 length) {
         c->count--;
     }
     c->unacked+=got;
+    c->taken+=got;
     /* The window goes back in halves, or at once when the ring is empty. */
-    if (c->unacked && (c->unacked>=BT_WINDOW/2 || !c->count) && NET->state==BT_READY) {
-        u8 a[2]={(u8)(c->unacked>>8),(u8)c->unacked};
-        if (bt_frame(6,c->id,a,2)) { c->unacked=0; bt_flush(); }
-    }
+    if (c->unacked && (c->unacked>=BT_WINDOW/2 || !c->count)) bt_ack(c);
     if (got) return got;
     if (!length) return 0;
     return c->state==BC_PEER_CLOSED?0:c->state==BC_FAILED || NET->state!=BT_READY?GO1_ERROR:GO1_AGAIN;

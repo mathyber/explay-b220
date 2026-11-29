@@ -583,6 +583,27 @@ static void wide_path(const char *s, u16 *out, u32 capacity) {
     out[n] = 0;
 }
 
+/* The red key leaving a MIDlet appends where every Java thread stands to
+   E:\JAVA\THREADS.TXT: state, the monitor it waits on, its frames (method@pc).
+   For a MIDlet that hangs (Opera Mini on "Подключение" now and then). */
+static void dump_threads(void) {
+    char *text = api->alloc(4096);
+    if (!text) return;
+    jvm_debug_threads(vm, text, 4096);
+    u16 path[24];
+    wide_path("E:\\JAVA\\THREADS.TXT", path, 24);
+    u32 h = api->open_append(path);
+    if (!h) h = api->create(path);
+    if (h) {
+        u32 n = 0;
+        while (text[n]) n++;
+        api->write(h, "-- red key\r\n", 12);
+        api->write(h, text, n);
+        api->close(h);
+    }
+    api->free(text);
+}
+
 static uint32_t io_open(void *context, const char *path, int mode) {
     (void)context;
     u16 wide[300];
@@ -817,6 +838,7 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
     /* GO1_KEEP: the loader would end the VM at once on the red key. */
     if (message == GO1_KEY_END) {
         if (vm && midp && !finished && !exit_deadline) {
+            dump_threads();
             jvm_post_event(vm, JVM_EXIT, 0);
             exit_deadline = api->ms()+EXIT_GRACE_MS;
             if (!exit_deadline) exit_deadline = 1;

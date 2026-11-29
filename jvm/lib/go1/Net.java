@@ -51,9 +51,12 @@ public final class Net {
     /* A connected socket handle; waits for GPRS, the name and the connection. */
     public static int connectTo(String host, int port) throws IOException {
         long start = System.currentTimeMillis();
-        for (int s = start(); s != 2; s = state()) {
+        for (int s = start(); s != 2;) {
             if (System.currentTimeMillis()-start > 90000) throw new IOException("No packet data connection");
             pause();
+            // Off again (the Bluetooth link dropped, or the network went down): start it again.
+            s = state();
+            if (s == 0) s = start();
         }
         int ip = parseIp(host);
         start = System.currentTimeMillis();

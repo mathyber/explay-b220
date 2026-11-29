@@ -183,6 +183,7 @@ class NativeVmTests(unittest.TestCase):
                 else:result=7
             elif pc==0x5ee94a:calls['find_closed'].append(r0)
             elif pc==0x6a5468:calls['freed'].append(r0)
+            elif pc==0x60f74e:calls.setdefault('sokoban',[]).append(r1)  # the original game window handler
             elif pc==0x4c65ac:calls['rects'].append((r1,r2,r3))
             elif pc==0x4cf432:
                 count=int.from_bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_SP),4),'big')
@@ -194,7 +195,7 @@ class NativeVmTests(unittest.TestCase):
             elif pc==0x1d081e:calls['flushes'].append((r1,r2))
             uc.reg_write(UC_ARM_REG_R0,result)
             uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
-        for pc in (0x60f74e,0x4c5b68,0x5edc5e,0x5ee59e,0x6a5438,0x5ee49e,0x5ee484,0x6a5468,0x4c65ac,0x4cf432,0x4d7da2,
+        for pc in (0x60f74e,0x4a14c6,0x4cc4a0,0x4c5b68,0x5edc5e,0x5ee59e,0x6a5438,0x5ee49e,0x5ee484,0x6a5468,0x4c65ac,0x4cf432,0x4d7da2,
                    0x1f55ee,0x1f5640,0x4d67d2,0x1d081e,0x5ee526,0x5ee5c0,0x5ee8ba,0x5ee94a,
                    0x5ee4d0,0x5edf3c,0x5ede70,0x5ee04a):
             uc.hook_add(UC_HOOK_CODE,stub,begin=pc,end=pc)
@@ -886,6 +887,15 @@ class NativeVmTests(unittest.TestCase):
         event,calls=self.fixture(b'',files={f'E:\\APPS\\P{i:02d}.GO1':b'' for i in range(6)})
         event(0xf021)
         self.assertFalse([t for t in calls['texts'] if '/' in t])  # one page: no number
+
+    def test_opening_the_window_leaves_sokoban_ram_alone(self):
+        # Sokoban's own open (0x60f74e on 0xf021) clears its RAM to 0x0438918c,
+        # where bt_net.c keeps the Bluetooth settings and the BtNet pointer.
+        event,calls=self.fixture(assemble((ROOT/'apps/card_demo.go1asm').read_text()))
+        self.last_uc.mem_write(0x04388fa4,b'BTN1')
+        event(0xf021)
+        self.assertNotIn(0xf021,calls.get('sokoban',[]))
+        self.assertEqual(bytes(self.last_uc.mem_read(0x04388fa4,4)),b'BTN1')
 
     def test_red_key_ends_any_program(self):
         program=compile_native(ROOT/'apps/card_native.c')  # it does not handle the red key itself

@@ -25,6 +25,7 @@ typedef struct {
 _Static_assert(sizeof(State)==80,"Must fit the original 81-byte board");
 #define S ((volatile State *)0x04388f50u)
 typedef u32 (*Handler)(u32,u32,u32);
+typedef u32 (*WindowRect)(u32,u32,u32,u32,u32);
 typedef u32 (*Open)(const u16 *,u32,u32,u32);
 typedef u32 (*Size)(u32,u32 *);
 typedef u32 (*Read)(u32,void *,u32,u32 *,u32);
@@ -633,7 +634,13 @@ __attribute__((used,section(".entry")))
 u32 game_handler(u32 win,u32 msg,u32 param) {
     Handler original=FN(0x60f74f,Handler);
     if (msg==0xf021) {
-        release_all(); original(win,msg,param);
+        /* Only the window part of Sokoban's open (0x60f7f2): its game set-up
+           (0x60f246) clears its RAM up to 0x0438918c, where the loader keeps
+           the Bluetooth settings and BtNet pointer (bt_net.c) -- programs
+           then lost the network at random. */
+        release_all();
+        FN(0x4a14c7,BtF1)(0);
+        FN(0x4cc4a1,WindowRect)(win,0x40000000u,0x40000000u,0x40000014u,0);
         volatile u32 *state=(volatile u32 *)S;
         for (u32 i=0;i<sizeof(State)/4;i++) state[i]=0;
         S->magic=MAGIC;
