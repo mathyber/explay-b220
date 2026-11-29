@@ -1,7 +1,9 @@
 /* NETTEST.GO1: packet data, DNS and a plain HTTP request through the GO1 API.
    go1-title: Тест сети
-   OK repeats, the right soft key leaves. */
+   OK repeats, the right soft key leaves. With E:\BTNET.TXT the request goes
+   over Bluetooth through tools/bt_proxy.py (apps/btnet.c). */
 #include "go1.h"
+#include "btnet.c"
 
 typedef go1_u32 u32;
 
@@ -36,7 +38,7 @@ static void draw(void) {
 
 static void begin(void) {
     step = 1; ticks = 0; received = 0; line[0] = 0; sock = 0;
-    say("GPRS...");
+    say(bt_enabled ? "Bluetooth..." : "GPRS...");
     api->net_start();
     api->timer(100, 1);
 }
@@ -45,7 +47,7 @@ static void tick(void) {
     ticks++;
     if (step == 1) {
         if (api->net_state() == GO1_NET_READY) { step = 2; say("DNS..."); }
-        else if (ticks > 600) { step = 0; say("GPRS failed"); }
+        else if (ticks > 600) { step = 0; say(bt_enabled ? "Bluetooth failed" : "GPRS failed"); }
     } else if (step == 2) {
         address = api->dns("example.org");
         if (address) { sock = api->tcp_open(); step = sock ? 3 : 0; say(sock ? "Connecting..." : "No socket"); }
@@ -82,7 +84,7 @@ static void tick(void) {
 __attribute__((used, section(".entry")))
 u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
     (void)parameter;
-    api = program_api;
+    api = btnet_api(program_api);
     if (api->size < __builtin_offsetof(Go1Api, alloc_static)) {
         if (message == GO1_OPEN || message == GO1_PAINT) { api->fill(0, 0, 176, 176, 0); api->text(60, "Needs a newer firmware", 0xffff); }
         return 1;
@@ -92,6 +94,9 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
     else if (message == GO1_PAINT) draw();
     else if (message == GO1_KEY_OK && !step) { begin(); draw(); }
     else if (message == GO1_KEY_SOFT_RIGHT) api->exit();
-    else if (message == GO1_CLOSE && sock) { api->tcp_close(sock); sock = 0; }
+    else if (message == GO1_CLOSE) {
+        if (sock) { api->tcp_close(sock); sock = 0; }
+        btnet_close();
+    }
     return 1;
 }

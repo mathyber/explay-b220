@@ -298,7 +298,8 @@ class NativeVmTests(unittest.TestCase):
             self.assertIn(line,calls['texts'])
         event(0xfa1b);event(0xf022)  # OK after the end exits; closing frees everything
         self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-        self.assertEqual(calls['closed'],len([o for o in calls['opens'] if o[0]!='E:\\MISSING']))
+        # Failed opens: the missing file and E:\BTNET.TXT (apps/btnet.c looks for it).
+        self.assertEqual(calls['closed'],len([o for o in calls['opens'] if o[0] not in ('E:\\MISSING','E:\\BTNET.TXT')]))
 
     @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
     def test_java_vm_lists_jars_and_returns_to_the_list(self):
@@ -539,6 +540,165 @@ class NativeVmTests(unittest.TestCase):
         self.assertFalse([n for n in calls['opens'] if 'GO1TEST' in n[0] and n[0] not in (r'E:\GO1TEST\A.TXT',r'E:\GO1TEST\B.TXT')])
         event(0xfa1b);event(0xf022)
         self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
+
+    def test_bluetooth_spp_probe_calls_the_client_wrapper_and_logs_first(self):
+        # The firmware SPP wrapper is replaced; on the phone it talks to the BT task.
+        program=compile_native(ROOT/'apps/card_btspp.c')
+        files={'E:\\APPS.LST':b'DEMO.GO1\r\n','E:\\DEMO.GO1':program,'E:\\BTSPP.TXT':b'AA:BB:CC:DD:EE:FF\r\n'}
+        event,calls=self.fixture(program,files=files)
+        uc=self.last_uc;spp=[];linked=0x04383574;callback=[]
+        def firmware(uc,pc,size,_):
+            r0,r1=uc.reg_read(UC_ARM_REG_R0),uc.reg_read(UC_ARM_REG_R0+1)
+            log=files.get('E:\\BTSPP.LOG',b'')
+            result=0
+            if pc==0x2474da:spp.append(('activate',r0,log.rstrip().endswith(b'activate role %d...'%r0)))
+            elif pc==0x2474f2:
+                spp.append(('connect',bytes(uc.mem_read(r0,6)),r1));uc.mem_write(linked,b'\1')
+            elif pc==0x247578:spp.append(('write',bytes(uc.mem_read(r0,r1))));result=r1
+            elif pc==0x2475be:  # Read_FIFO: copies r1 bytes and moves the read index
+                data=b'ECHO PING 1\r\n'[:r1]
+                uc.mem_write(r0,data);spp.append(('read',r1));result=r1
+                uc.mem_write(linked+0x14,struct.pack('>I',r1))
+            elif pc==0x5f3d90:spp.append(('disconnect',));uc.mem_write(linked,b'\0')
+            elif pc==0x247530:spp.append(('callback',));callback.append(r0)
+            elif pc==0x247556:spp.append(('release',))
+            elif pc==0x5f3b98:spp.append(('direct',r0,bytes(uc.mem_read(r1,8)),uc.reg_read(UC_ARM_REG_R0+2)))
+            uc.reg_write(UC_ARM_REG_R0,result)
+            uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
+        for pc in (0x2474da,0x2474e6,0x2474f2,0x247578,0x2475be,0x5f3d90,0x5f5386,0x5f3b98,0x247530,0x247556):
+            uc.hook_add(UC_HOOK_CODE,firmware,begin=pc,end=pc)
+        uc.mem_write(linked,bytes(0x60))
+        event(0xf021);event(0xfa1b)  # the list, then OK starts the program
+        self.assertIn('AA:BB:CC:DD:EE:FF',calls['texts'])
+        event(0xfa09)  # 2: activate role 2
+        event(0xfa0a)  # 3: connect
+        # The BT task calls the registered callback with an event (connect confirmation).
+        uc.mem_write(0x04002000,struct.pack('>IIII',0x100c0004,0,0,0))
+        uc.reg_write(UC_ARM_REG_R0,0x04002000);uc.reg_write(UC_ARM_REG_SP,0x4000d000)
+        uc.reg_write(UC_ARM_REG_LR,0x4000f001);uc.reg_write(UC_ARM_REG_CPSR,0x2f3)  # as event(): big-endian data
+        uc.emu_start(callback[0],0x4000f000,count=1000)
+        event(0xfa0c)  # 5: send
+        event(0xf020,param=0x04001000)  # timer: nothing in the FIFO, nothing is read
+        uc.mem_write(linked+0x10,struct.pack('>I',13))  # the BT task wrote 13 bytes
+        event(0xf020,param=0x04001000)  # timer: reads exactly those
+        event(0xf020,param=0x04001000)  # timer: FIFO empty again
+        event(0xfa0e)  # 7: disconnect
+        event(0xfa0b)  # 4: SPP_Connect without the wrapper
+        self.assertEqual(spp[0],('activate',2,True))
+        self.assertEqual(spp[1],('callback',))
+        self.assertEqual(callback[0]&1,1)  # Thumb code inside the loaded program
+        self.assertEqual(spp[2],('connect',bytes.fromhex('FFEEDDCCBBAA'),0))
+        self.assertEqual(spp[3],('write',b'PING 1\r\n'))
+        self.assertEqual(spp[4],('read',13))
+        self.assertEqual(sum(s[0]=='read' for s in spp),1)
+        self.assertEqual(spp[-2],('disconnect',))
+        # CSR address: LAP DDEEFF (big-endian word), UAP CC, pad, NAP AABB.
+        self.assertEqual(spp[-1],('direct',0x4001,bytes.fromhex('00DDEEFFCC00AABB'),0))
+        log=files['E:\\BTSPP.LOG']
+        self.assertIn(b'ECHO PING 1',log)
+        self.assertIn(b'connect -> 00000000',log)
+        self.assertIn(b'[L1 A00 R00 C00 O0 S00] state changed',log)
+        self.assertIn(b'[L0 A00 R00 C00 O0 S00] disconnect -> ',log)
+        self.assertIn('ECHO PING 1',calls['texts'])
+        self.assertIn(b'event 100C0004 00000000 00000000 00000000',files['E:\\BTSPP.LOG'])
+        event(0xf022)
+        self.assertEqual(spp[-1],('release',))
+        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
+
+    def test_http_over_bluetooth_through_the_proxy_never_overflows_the_fifo(self):
+        # NETTEST with E:\BTNET.TXT: apps/btnet.c on the CPU, the firmware SPP
+        # replaced by a model of its 5120-byte receive FIFO, tools.bt_proxy.Proxy
+        # behind it and a local HTTP server whose answer is larger than the window.
+        import socketserver,threading
+        from tools.bt_proxy import Proxy
+        body=bytes(range(256))*80
+        answer=b'HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n'%len(body)+body
+        requests=[]
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                requests.append(self.request.recv(4096));self.request.sendall(answer)
+        server=socketserver.TCPServer(('127.0.0.1',0),Handler);port=server.server_address[1]
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        program=compile_native(ROOT/'apps/card_nettest.c')
+        files={'E:\\APPS.LST':b'DEMO.GO1\r\n','E:\\DEMO.GO1':program,'E:\\BTNET.TXT':b'34:7D:F6:F5:67:CE\r\n'}
+        event,calls=self.fixture(program,files=files,budget=3000000)
+        uc=self.last_uc;spp=0x04383574;fifo=5120;log=[];peak=[0];writes=[]
+        def word(offset):return struct.unpack('>I',bytes(uc.mem_read(spp+offset,4)))[0]
+        def set_word(offset,value):uc.mem_write(spp+offset,struct.pack('>I',value))
+        def to_phone(data):  # the BT task filling the FIFO
+            write,read=word(0x10),word(0x14)
+            used=(write-read)%fifo
+            self.assertLess(used+len(data),fifo,'the proxy overflowed the firmware FIFO')
+            for i,b in enumerate(data):uc.mem_write(spp+0x60+(write+i)%fifo,bytes([b]))
+            set_word(0x10,(write+len(data))%fifo);peak[0]=max(peak[0],used+len(data))
+        proxy=Proxy(to_phone,log.append,resolve=lambda host:'127.0.0.1',redirect=lambda target:('127.0.0.1',port))
+        self.addCleanup(proxy.close_all)
+        kinds=[];handle=proxy.handle
+        def counting(kind,ident,payload):kinds.append(kind);handle(kind,ident,payload)
+        proxy.handle=counting
+        def firmware(uc,pc,size,_):
+            r0,r1=uc.reg_read(UC_ARM_REG_R0),uc.reg_read(UC_ARM_REG_R0+1);result=0
+            if pc==0x2474f2:
+                self.assertEqual(bytes(uc.mem_read(r0,6)),bytes.fromhex('CE67F5F67D34'))
+                uc.mem_write(spp,b'\1')  # linked
+            elif pc==0x247578:
+                # One message at a time, never longer than maxMsgSize (+0x38): the
+                # firmware sends the start of its buffer again for longer writes.
+                self.assertEqual(word(0xc),0,'write while the previous one is pending')
+                self.assertLessEqual(r1,127)
+                set_word(0xc,r1);writes.append(r1)
+                proxy.feed(bytes(uc.mem_read(r0,r1)));result=r1
+            elif pc==0x2475be:  # Read_FIFO copies exactly r1 bytes
+                read=word(0x14)
+                self.assertLessEqual(r1,(word(0x10)-read)%fifo)
+                uc.mem_write(r0,bytes(uc.mem_read(spp+0x60+(read+i)%fifo,1)[0] for i in range(r1)))
+                set_word(0x14,(read+r1)%fifo);result=r1
+            elif pc==0x247530:log.append('callback')
+            elif pc==0x247556:log.append('release')
+            uc.reg_write(UC_ARM_REG_R0,result)
+            uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
+        for pc in (0x2474da,0x2474f2,0x247578,0x2475be,0x247530,0x247556):
+            uc.hook_add(UC_HOOK_CODE,firmware,begin=pc,end=pc)
+        uc.mem_write(spp,bytes(0x60));set_word(4,1)  # activated with role 1, as after boot
+        set_word(0x38,127)  # maxMsgSize
+        # Seen on the phone: the FIFO keeps what came after the last program
+        # stopped reading, an old HELLO answer and the middle of an old page.
+        # It must not count as the answer to the new HELLO.
+        from tools.bt_proxy import frame
+        to_phone(frame(0x81,0,b'GO1BT\x01')+b'x-frame-options: DENY\r\n'*40)
+        event(0xf021);event(0xfa1b)
+        stalled=False
+        def run(runs):
+            nonlocal stalled
+            for _ in range(400):
+                event(0xf020,param=0x04001000);proxy.poll(0.005)
+                set_word(0xc,0)  # the firmware has sent the last message
+                if not stalled and any(t=='Receiving...' for t in calls['texts']):
+                    # The phone stops reading for a while: the proxy must stop at the window.
+                    stalled=True
+                    for _ in range(40):proxy.poll(0.005)
+                if calls['texts'].count('Done')>=runs or any('failed' in t for t in calls['texts']):break
+        run(1)
+        # OK repeats the request on the same link (it hung on the phone after one page).
+        event(0xfa1b);run(2)
+        texts=calls['texts']
+        self.assertEqual(texts.count('Done'),2,texts[-6:])
+        self.assertEqual(len(requests),2)
+        self.assertIn(b'proxy answered: ready',files['E:\\BTNET.LOG'])
+        self.assertIn(b'old bytes dropped 930',files['E:\\BTNET.LOG'])
+        self.assertNotIn(b'bad frame',files['E:\\BTNET.LOG'])
+        self.assertIn('Done',texts,texts[-6:])
+        self.assertIn(str(len(answer)),texts)
+        self.assertIn('HTTP/1.0 200 OK',texts)
+        self.assertTrue(requests[0].startswith(b'GET / HTTP/1.0\r\nHost: example.org'))
+        # 20 KB through a 1 KB window: the phone gave it back many times.
+        self.assertGreaterEqual(kinds.count(6),len(answer)//1024)
+        self.assertTrue(stalled)
+        self.assertGreater(peak[0],1000)
+        self.assertLessEqual(peak[0],1024+4*3)
+        event(0xf022)
+        self.assertEqual(log[0],'callback');self.assertEqual(log[-1],'release')
 
     def test_title_replaces_the_file_name_in_the_list(self):
         program=compile_native(ROOT/'apps/card_native.c',icon=ROOT/'jvm/phone_main.png',title='Тест: Ява')

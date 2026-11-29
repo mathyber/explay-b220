@@ -11,6 +11,7 @@ program ends, the list comes back. */
 #include "go1.h"
 #include "jvm.h"
 #include "jar.h"
+#include "../apps/btnet.c"  /* internet over Bluetooth, BT_NET_RU.md */
 
 typedef uint32_t u32;
 typedef uint16_t u16;
@@ -791,7 +792,7 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
     /* Emulator probes only (the loader never sends it): Java threads and JIT
        totals as text into the 4 KB at parameter (jvm_debug_threads). */
     if (message == 0xdeb6) { if (vm) jvm_debug_threads(vm, (char *)parameter, 4096); return 0; }
-    api = program_api;
+    api = btnet_api(program_api);  /* Bluetooth instead of GPRS with E:\BTNET.TXT */
     if (api->version != GO1_API_VERSION) return 0;
     /* Older loaders lack file search and UCS-2 calls; text and exit always exist. */
     if (api->size < __builtin_offsetof(Go1Api, text_at)) {
@@ -804,7 +805,7 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
         return 1;
     }
     if (message != GO1_TIMER && message != GO1_PAINT && !GO1_IS_KEY(message)) LOG("message", message);
-    if (message == GO1_CLOSE) { shutdown(); free_infos(); return 1; }
+    if (message == GO1_CLOSE) { shutdown(); free_infos(); btnet_close(); return 1; }
     if (message == GO1_OPEN) { open_list(); return 1; }
     if (choosing) {
         if (message == GO1_KEY_END) { api->exit(); return 1; }

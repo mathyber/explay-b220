@@ -15,6 +15,7 @@ soft key - address; right soft key - back; * - reload; # - start page. The
 address and field editor uses multi-tap. */
 #include "go1.h"
 #include "bearssl.h"
+#include "../btnet.c"  /* internet over Bluetooth, BT_NET_RU.md */
 
 typedef go1_u32 u32;
 typedef unsigned short u16;
@@ -1600,6 +1601,73 @@ static void seed_store(void) {
     if (h) { api->write(h, seed, sizeof(seed)); api->close(h); }
 }
 
+/* ---------- remembered certificate signatures (E:\BROWSER\SIGS.BIN) ----------
+   Checking the certificate chain is most of the handshake time: Cloudflare's
+   chain alone has two ECDSA P-384 signatures, about 63 million instructions
+   each with BearSSL's generic P-384 code (tools/build_tls_bench.py), and a
+   server gives up on a client that does not finish in about 10-15 s.
+   Intermediate certificates are shared by thousands of sites, and whether a
+   signature is valid depends only on the key, the hash and the signature.
+   So a verified triple is remembered by its SHA-256 (16 bytes kept) and
+   found again instead of computed; nobody can make another triple with the
+   same hash. Only signatures that verified are kept. The ServerKeyExchange
+   signature is new for every connection and goes through the TLS engine,
+   not this function. */
+#define SIG_CACHE 256
+static const u16 sigs_path[] = {'E', ':', '\\', 'B', 'R', 'O', 'W', 'S', 'E', 'R', '\\', 'S', 'I', 'G', 'S', '.', 'B', 'I', 'N', 0};
+static u8 sig_cache[SIG_CACHE][16];
+static u32 sig_count, sig_next, sig_hits, sig_verified;  /* counters for tests */
+
+static void sig_key(u8 *out, const br_ec_public_key *pk, const void *hash, size_t hash_len, const void *sig, size_t sig_len) {
+    br_sha256_context c;
+    u8 full[32], head[4] = {(u8)pk->curve, (u8)hash_len, (u8)(sig_len >> 8), (u8)sig_len};
+    br_sha256_init(&c);
+    br_sha256_update(&c, "GO1 ECDSA verified", 18);
+    br_sha256_update(&c, head, sizeof(head));
+    br_sha256_update(&c, pk->q, pk->qlen);
+    br_sha256_update(&c, hash, hash_len);
+    br_sha256_update(&c, sig, sig_len);
+    br_sha256_out(&c, full);
+    memcpy(out, full, 16);
+}
+
+static void sigs_load(void) {
+    sig_count = sig_next = 0;
+    u32 h = api->open_wide(sigs_path);
+    if (!h) return;
+    u32 n = api->read(h, sig_cache, sizeof(sig_cache));
+    api->close(h);
+    if (n == GO1_ERROR) n = 0;
+    sig_count = n / 16;
+    sig_next = sig_count % SIG_CACHE;
+}
+
+static void sigs_store(const u8 *key) {
+    memcpy(sig_cache[sig_next], key, 16);
+    sig_next = (sig_next + 1) % SIG_CACHE;
+    if (!can_write()) { if (sig_count < SIG_CACHE) sig_count++; return; }
+    api->make_dir(folder_path);
+    if (sig_count < SIG_CACHE) {
+        sig_count++;
+        u32 h = api->open_append(sigs_path);
+        if (h) { api->write(h, key, 16); api->close(h); }
+    } else {  /* full: the ring overwrote the oldest entry, write it all */
+        u32 h = api->create(sigs_path);
+        if (h) { api->write(h, sig_cache, sizeof(sig_cache)); api->close(h); }
+    }
+}
+
+static uint32_t cached_ecdsa(const br_ec_impl *impl, const void *hash, size_t hash_len,
+                             const br_ec_public_key *pk, const void *sig, size_t sig_len) {
+    u8 key[16];
+    sig_key(key, pk, hash, hash_len, sig, sig_len);
+    for (u32 i = 0; i < sig_count; i++) if (!memcmp(sig_cache[i], key, 16)) { sig_hits++; return 1; }
+    sig_verified++;
+    uint32_t ok = br_ecdsa_vrfy_asn1_get_default()(impl, hash, hash_len, pk, sig, sig_len);
+    if (ok) sigs_store(key);
+    return ok;
+}
+
 static void marks_load(void) {
     marks_len = 0;
     marks[0] = 0;
@@ -2143,7 +2211,7 @@ static void draw(void) {
 __attribute__((used, section(".entry")))
 u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
     (void)parameter;
-    api = program_api;
+    api = btnet_api(program_api);  /* Bluetooth instead of GPRS with E:\BTNET.TXT */
     if (api->size < __builtin_offsetof(Go1Api, alloc_static)) {
         if (message == GO1_OPEN || message == GO1_PAINT) {
             api->fill(0, 0, 176, 176, 0);
@@ -2158,6 +2226,9 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
         stir(ENTROPY_RAM, 0x10000);  /* MMI task stacks and queues */
         stir_time();
         br_ssl_client_init_full(&sc, &xc, browser_anchors, browser_anchor_count);
+        /* Certificate signatures: remembered once verified (see cached_ecdsa). */
+        br_x509_minimal_set_ecdsa(&xc, br_ssl_engine_get_ec(&sc.eng), cached_ecdsa);
+        sigs_load();
         seed_load();
         seed_store();
         marks_load();
@@ -2174,6 +2245,7 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
         api->timer(0, 0);
         if (sock) { api->tcp_close(sock); sock = 0; }
         if (gz_in) { api->free(gz_in); api->free(gz_window); gz_in = gz_window = 0; }
+        btnet_close();
         return 1;
     }
     if (message == GO1_TIMER) {

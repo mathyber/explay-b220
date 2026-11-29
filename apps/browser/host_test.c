@@ -8,7 +8,8 @@
      ok N            select link N and press OK; wait for any page it loads
      request         print the last request sent
      cookies         print the cookies kept
-     status          print the status line */
+     status          print the status line
+     sigs            certificate signatures verified and found remembered */
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <stdio.h>
@@ -178,6 +179,7 @@ int main(int argc, char **argv) {
             }
             wait_page();
         } else if (!strcmp(c, "edit")) { u16 z = 0; print_utf8(edit, edit_len); (void)z; putchar('\n'); }
+        else if (!strcmp(c, "sigs")) printf("signatures verified %u, remembered %u\n", sig_verified, sig_hits);
         else if (!strcmp(c, "request")) { fwrite(request, 1, request_len, stdout); putchar('\n'); }
         else if (!strcmp(c, "cookies")) {
             for (u32 k = 0; k < COOKIE_MAX; k++)
