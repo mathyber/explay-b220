@@ -20,6 +20,7 @@ DEFAULT_OUT = ROOT/'analysis/phone-card'
 
 def build(out, jars=(), debug=False):
     from .build_browser import build as build_browser
+    from .build_editor import build as build_editor
     from .build_java_phone import build_vm, zip_directory
     from .build_jvm import LIBRARY, build_library
     out.mkdir(parents=True, exist_ok=True)
@@ -28,6 +29,7 @@ def build(out, jars=(), debug=False):
         'BROWSER.GO1': build_browser()[0],
         'BENCH.GO1': compile_native(ROOT/'apps/card_bench.c'),
         'SNAKE.GO1': compile_native(ROOT/'apps/card_snake.c'),
+        'EDITOR.GO1': build_editor(),
     }
     if debug:
         files['JAVALOG.GO1'] = build_vm(defines=['JVM_PHONE_LOG'], title='Java журнал')

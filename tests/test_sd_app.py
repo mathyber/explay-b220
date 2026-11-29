@@ -294,6 +294,50 @@ class NativeVmTests(unittest.TestCase):
         self.assertEqual(pixel(88,106),0x9dc7)
         self.assertEqual(event(0xfa17)['mode'],0)
 
+    def test_editor_arm_input_save_and_close(self):
+        from tools.build_editor import build as build_editor
+        program=build_editor()
+        icon=struct.unpack_from('>I',program,24)[0]
+        self.assertGreater(icon,0)
+        self.assertEqual(struct.unpack_from('>HH',program,icon),(16,16))
+        event,calls=self.fixture(program,budget=8000000)
+        event(0xf021); loaded=event(0xfa1b)
+        self.assertEqual((loaded['mode'],loaded['status']),(2,0))
+        self.assertEqual(calls['flushes'][-1],(0,(175<<16)|219))
+        event(0xfa09)  # Russian АБВГ: first press inserts lower-case а
+        event(0xfa03)  # commit and move to the start
+        event(0xfa1b)  # insert newline before the letter
+        event(0xfa16)  # menu
+        event(0xfa1b)  # save -> name dialog
+        event(0xfa1b)  # NOTE.TXT -> verified temporary write and rename
+        self.assertTrue(any(data=='\nа'.encode('utf-8') for _,data in calls.get('writes',[])))
+        event(0xfa16);event(0xfa01);event(0xfa1b)  # menu -> last item: reader
+        event(0xfa10);event(0xfa04);event(0xfa17)  # no input, page forward, back to edit
+        event(0xfa18)  # clean document: red key exits
+        self.assertEqual(event(0xf024)['mode'],0)
+        event(0xf022)
+        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
+
+    def test_editor_streams_large_markdown_on_arm(self):
+        from tools.build_editor import build as build_editor
+        files={'E:\\DEMO.GO1':build_editor(),
+               'E:\\BIG.MD':b'```\r\n'+b'*code*\r\n'*20000+b'```\r\n# End\r\n'}
+        event,calls=self.fixture(files['E:\\DEMO.GO1'],files=files,budget=30000000)
+        event(0xf021);event(0xfa1b)
+        event(0xfa16);event(0xfa02);event(0xfa02);event(0xfa1b)  # Open
+        self.assertEqual(event(0xfa1b)['mode'],2)  # BIG.MD, larger than RAW_CAP
+        self.assertTrue(any(name=='E:\\BIG.MD' for name,_ in calls['opens']))
+        event(0xfa0a)  # 3: seek to end, incrementally
+        for _ in range(14):
+            self.assertEqual(event(0xf020,param=0x40000100)['mode'],2)
+        event(0xfa08)  # 1: start
+        event(0xfa04);event(0xfa03)  # page forward / back
+        event(0xfa17)  # close the read-only file
+        self.assertFalse(calls.get('writes',[]))
+        self.assertEqual(event(0xfa18)['mode'],0)
+        event(0xf022)
+        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
+
     def test_native_program_gets_soft_keys_and_long_right_soft_returns(self):
         event,calls=self.fixture(compile_native(ROOT/'apps/card_native.c'))
         event(0xf021);event(0xfa1b)
