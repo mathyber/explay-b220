@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
             }
             wait_page();
         } else if (!strcmp(c, "edit")) { u16 z = 0; print_utf8(edit, edit_len); (void)z; putchar('\n'); }
-        else if (!strcmp(c, "sigs")) printf("signatures verified %u, remembered %u\n", sig_verified, sig_hits);
+        else if (!strcmp(c, "sigs")) printf("signatures verified %u, remembered %u, built in %u\n", sig_verified, sig_hits, sig_seeded);
         else if (!strcmp(c, "request")) { fwrite(request, 1, request_len, stdout); putchar('\n'); }
         else if (!strcmp(c, "cookies")) {
             for (u32 k = 0; k < COOKIE_MAX; k++)

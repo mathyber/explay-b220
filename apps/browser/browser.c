@@ -1626,7 +1626,23 @@ static void seed_store(void) {
 #define SIG_CACHE 256
 static const u16 sigs_path[] = {'E', ':', '\\', 'B', 'R', 'O', 'W', 'S', 'E', 'R', '\\', 'S', 'I', 'G', 'S', '.', 'B', 'I', 'N', 0};
 static u8 sig_cache[SIG_CACHE][16];
-static u32 sig_count, sig_next, sig_hits, sig_verified;  /* counters for tests */
+static u32 sig_count, sig_next, sig_hits, sig_verified, sig_seeded;  /* counters for tests */
+/* Intermediate certificate signatures verified at build time (tools/build_sig_seed.py),
+   sorted: a CA's own signature is the same for all its sites, so even the first
+   visit skips it (an ECDSA P-384 verify is about 12 s on the phone). */
+extern const unsigned char browser_seed_sigs[][16];
+extern const unsigned browser_seed_count;
+
+static int seeded(const u8 *key) {
+    u32 low = 0, high = browser_seed_count;
+    while (low < high) {
+        u32 middle = (low + high) / 2;
+        int order = memcmp(browser_seed_sigs[middle], key, 16);
+        if (!order) return 1;
+        if (order < 0) low = middle + 1; else high = middle;
+    }
+    return 0;
+}
 
 static void sig_key(u8 *out, const br_ec_public_key *pk, const void *hash, size_t hash_len, const void *sig, size_t sig_len) {
     br_sha256_context c;
@@ -1671,6 +1687,7 @@ static uint32_t cached_ecdsa(const br_ec_impl *impl, const void *hash, size_t ha
                              const br_ec_public_key *pk, const void *sig, size_t sig_len) {
     u8 key[16];
     sig_key(key, pk, hash, hash_len, sig, sig_len);
+    if (seeded(key)) { sig_seeded++; return 1; }
     for (u32 i = 0; i < sig_count; i++) if (!memcmp(sig_cache[i], key, 16)) { sig_hits++; return 1; }
     sig_verified++;
     uint32_t ok = br_ecdsa_vrfy_asn1_get_default()(impl, hash, hash_len, pk, sig, sig_len);

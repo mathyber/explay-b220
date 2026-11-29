@@ -116,6 +116,8 @@ def generate():
         entries.append(f'    {{ {{ (unsigned char *){name}_DN, sizeof {name}_DN }}, BR_X509_TA_CA, {pkey} }}')
     lines.append('const br_x509_trust_anchor browser_anchors[] = {\n' + ',\n'.join(entries) + '\n};')
     lines.append(f'const unsigned browser_anchor_count = {len(entries)};\n')
+    from .build_sig_seed import c_source, seeds
+    lines.append(c_source(seeds()))  # pre-verified intermediate signatures (tools/build_sig_seed.py)
     for size, (pixels, path) in FONTS.items():
         data = rasterise(pixels, path)
         lines.append(c_bytes(f'font_{size}_data', data).replace('static const', 'const', 1))
