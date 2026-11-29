@@ -2180,23 +2180,39 @@ static void ensure_selected_visible(void) {
 
 static u32 max_scroll(void) { return page_height > VIEW ? page_height-VIEW+8 : 0; }
 static int on_screen(u32 link) { return link >= 1 && link <= link_count && link_y(link) >= scroll && link_y(link) < scroll+VIEW-8; }
+static u32 next_on_screen(u32 after) {
+    for (u32 i = after+1; i <= link_count; i++) if (on_screen(i)) return i;
+    return 0;
+}
+static u32 previous_on_screen(u32 before) {
+    for (u32 i = before; i-- > 1;) if (on_screen(i)) return i;
+    return 0;
+}
 
 static int page_key(u32 kind, u32 code) {
     if (kind != GO1_PRESS && kind != GO1_REPEAT) return 0;
+    /* The next (previous) link on screen after (before) the selected one, or
+       after the top (before the bottom) when the selection is off screen; else
+       scroll. Only "selected+1" was tried before: past a page's first links
+       the selection was 0 and only link 1, far above, could be chosen
+       (Google's consent buttons could not be selected). */
     if (code == GO1_DOWN || code == GO1_8) {
-        /* The next link on screen, else scroll down. */
-        if (on_screen(selected+1)) { selected++; ensure_selected_visible(); }
+        u32 next = next_on_screen(on_screen(selected) ? selected : 0);
+        if (next) { selected = next; ensure_selected_visible(); }
         else {
             u32 target = scroll+VIEW/3;
             scroll = target > max_scroll() ? max_scroll() : target;
-            if (on_screen(selected+1)) selected++;
+            next = next_on_screen(on_screen(selected) ? selected : 0);
+            if (next) selected = next;
             else if (!on_screen(selected)) selected = 0;
         }
     } else if (code == GO1_UP || code == GO1_2) {
-        if (selected > 1 && on_screen(selected-1)) { selected--; ensure_selected_visible(); }
+        u32 previous = previous_on_screen(on_screen(selected) ? selected : link_count+1);
+        if (previous) { selected = previous; ensure_selected_visible(); }
         else if (scroll) {
             scroll = scroll > VIEW/3 ? scroll-VIEW/3 : 0;
-            if (selected > 1 && on_screen(selected-1)) selected--;
+            previous = previous_on_screen(on_screen(selected) ? selected : link_count+1);
+            if (previous) selected = previous;
             else if (!on_screen(selected)) selected = 0;
         } else selected = 0;
     } else if (code == GO1_RIGHT || code == GO1_6) {

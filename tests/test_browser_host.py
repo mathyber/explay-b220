@@ -63,6 +63,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(f'<p>cookie [{self.headers.get("Cookie", "")}]</p>'.encode())
         elif path == '/form':
             self.reply(FORM.encode())
+        elif path == '/consent':  # like Google's: links on top, long text, then the buttons
+            text = '<p>' + ' '.join(['Мы используем файлы cookie и данные.']*80) + '</p>'
+            self.reply(('<a href="/a">one</a> <a href="/b">two</a>' + text +
+                        '<form action="/echo"><input type=hidden name=set value=no>'
+                        '<input type=submit value="Отклонить все"></form>').encode())
         elif path == '/cyr':
             self.reply('<form action="/echo"><input name="q" value="ВК"><input type="submit" value="Найти"></form>'
                        '<img alt="Картинка"> <a href="/путь?а=б">ссылка</a>'.encode())
@@ -152,6 +157,12 @@ class BrowserHostTests(unittest.TestCase):
         out = self.run_browser('load', self.base+'/form', 'set', '12', 'solo', 'ok', '13', 'page')
         self.assertIn('GET /echo?alone=solo', out[3])
 
+
+    def test_down_reaches_buttons_far_below_the_first_links(self):
+        # The selection used to try only the next link number: once scrolled
+        # past links 1-2 it stayed off and the button below was never chosen.
+        out = self.run_browser('load', self.base+'/consent', 'keys', 'v'*80+'O', 'request')
+        self.assertIn('GET /echo?set=no HTTP/1.1', out[2])
 
     def test_russian_multitap_in_a_field_and_a_search(self):
         # field 1: OK opens the editor, up clears, ## to Russian; привет: 5555 6 4 222 33 666 (> ends a letter)
