@@ -595,7 +595,7 @@ TITLE_PAGE = (137, 10, 174, 19)           # theme: page number at the right of t
 THEME_REGION = (0x3b6000, 0x3e0000)
 TITLE_BACKGROUND_CALL = 0x5b7df4          # the title paint's only call of its background
 TITLE_BACKGROUND = 0x5b8346
-STRIP_VENEER = 0x4220a4                   # the freed "B220 MOD" wrapper, in BL reach of the call
+STRIP_VENEERS = (0x4220a4, 0x422880)      # the freed "B220 MOD" wrapper and its string, in BL reach
 IDLE_WINDOW = 1
 STATUS_BAR_OF = 0x5b64f0                  # window id -> its status bar control (0: none)
 STATUS_BAR_PAINT = 0x5b6c40               # control -> painted on the main layer
@@ -611,6 +611,16 @@ TITLE_CONTROL = 0xa8
 STATUS_UPDATE = 0x4cc780                  # repaint the focused window's status bar
 MINUTE_EMPTY_CALL = 0x4a38f6              # MAIN_HandleSysMsg, MISC_MSG_RTC_MIN: bl to an empty function
 EMPTY_FUNCTION = 0x4a708c                 # bx lr
+IS_FOCUS_WINDOW = 0x4d6ff8                # MMK_IsFocusWin(window id or handle)
+WINDOW_HANDLE = 0x4d6952                  # window id or handle -> handle
+MAIN_MENU_WINDOW = 2                      # grid or list main menu (its title is not control 0xa8)
+ANIM_PAINT_CHECK = 0x5b680c               # status bar paint: restart the frame timer if focused
+ANIM_TIMER_CHECK = 0x5b69c6               # status bar timer step (next frames drawn): the same
+ANIM_TIMER_CALL = 0x5b6b66                # status bar HandleMsg, MSG_TIMER: bl the timer step
+ANIM_TIMER_STEP = 0x5b6822                # (control, timer id): 0 if not its timer
+ANIM_TIMER_STOP = 0x5b6526                # StopStatusBarTimer(control)
+ANIM_TIMER_ID = 0x24                      # control: byte, its frame timer (0: none)
+CONTROL_WINDOW = 0x4d734c                 # control handle (control +0xc) -> its window
 GET_SYS_TIME = 0x17e88a                   # TM_GetSysTime(&(seconds, minutes, hours))
 TEXT = 0x4cf432                           # (lcd, (x0, y0), (x1, y1), utf16, length, 0, colour, font, align, 0)
 CLOCK_FONT = 3                            # small antialiased (0/1 tiny pixel, 4 a bit larger, 6 the list font)
@@ -641,6 +651,81 @@ def shift_rect16(image, output, at, old, changes, kind):
     x0, y0, x1, y1 = old
     struct.pack_into('>4H', output, at, x0, y0+STRIP, x1, y1+STRIP)
     changes.append(dict(start=hex(at), size=8, kind=kind))
+
+
+def anim_gate(Thumb, base, main_lcd, clock, repaint):
+    """Replaces MMK_IsFocusWin(r0 = the status bar's window) in the status bar's timer
+    checks: also true for the idle bar shown in the strip (the focused window has no status
+    bar of its own and has a title, or is the main menu). The timer step variant repaints and sends the strip
+    (its paint restarts the timer) and returns 0, so the step does not restart it again."""
+    code = Thumb(base)
+    code.push(4, 'lr')
+    code.mov(4, 0)
+    code.ldr_lit(3, IS_FOCUS_WINDOW | 1)
+    code.bl('via_r3')
+    code.cmp(0, 0)
+    code.b('out', 'ne')                   # its own window is focused: as before
+    code.mov(0, 4)
+    code.ldr_lit(3, WINDOW_HANDLE | 1)
+    code.bl('via_r3')
+    code.mov(4, 0)
+    code.movs(0, IDLE_WINDOW)
+    code.ldr_lit(3, WINDOW_HANDLE | 1)
+    code.bl('via_r3')
+    code.alu('cmp', 0, 4)
+    code.b('no', 'ne')                    # not the idle bar
+    code.ldr_lit(3, FOCUS_WINDOW | 1)
+    code.bl('via_r3')
+    code.mov(4, 0)
+    code.ldr_lit(3, HAS_STATUS_BAR | 1)
+    code.bl('via_r3')
+    code.cmp(0, 0)
+    code.b('no', 'ne')                    # the focused window shows its own bar
+    code.mov(0, 4)
+    code.movs(1, TITLE_CONTROL)
+    code.ldr_lit(3, TITLE_OF | 1)
+    code.bl('via_r3')
+    code.cmp(0, 0)
+    code.b('strip', 'ne')
+    code.movs(0, MAIN_MENU_WINDOW)        # the main menu has the strip without a title control
+    code.ldr_lit(3, IS_FOCUS_WINDOW | 1)
+    code.bl('via_r3')
+    code.cmp(0, 0)
+    code.b('no', 'eq')                    # no title: no strip
+    code.label('strip')
+    if not repaint:
+        code.movs(0, 1)
+        code.b('out')
+    else:
+        code.ldr_lit(0, MAIN_LAYER)
+        code.ldr_lit(1, 176*2*STRIP)
+        code.ldr_lit(3, MEMCLR | 1)
+        code.bl('via_r3')
+        code.movs(0, IDLE_WINDOW)
+        code.ldr_lit(3, STATUS_BAR_OF | 1)
+        code.bl('via_r3')
+        code.cmp(0, 0)
+        code.b('clock', 'eq')
+        code.ldr_lit(3, STATUS_BAR_PAINT | 1)
+        code.bl('via_r3')
+        code.label('clock')
+        code.ldr_lit(3, clock | 1)
+        code.bl('via_r3')
+        code.ldr_lit(0, main_lcd)
+        code.movs(1, 0)
+        code.ldr_lit(2, 175 << 16 | STRIP-1)
+        code.ldr_lit(3, STORE_UPDATE_RECT | 1)
+        code.bl('via_r3')
+        code.ldr_lit(3, UPDATE_RECT | 1)
+        code.bl('via_r3')
+    code.label('no')
+    code.movs(0, 0)
+    code.label('out')
+    code.pop(4)
+    code.pop(3)
+    code.label('via_r3')
+    code._fixed(0x4718)
+    return code
 
 
 def status_strip(image, output, free):
@@ -795,13 +880,30 @@ def status_strip(image, output, free):
         code._fixed(0x4718)                   # bx r3: the return and the call stub
         return code
 
-    # Veneers sit in the freed wrapper slot (BL reach of the calls); helpers anywhere.
-    region = next((r for r in free if int(r['start'], 16) <= STRIP_VENEER < int(r['end'], 16)), None)
-    if region is None or output[STRIP_VENEER:STRIP_VENEER+16] != b'\xff'*16:
-        raise ValueError('The status strip veneer slot is not free')
+    # Veneers (ldr r3, =helper|1; bx r3: r3 is free at every hooked call) sit in freed
+    # ROM in BL reach of the calls: the "B220 MOD" wrapper and its string. Helpers anywhere.
+    slots = []
+    for at in STRIP_VENEERS:
+        region = next((r for r in free if int(r['start'], 16) <= at < int(r['end'], 16)), None)
+        if region is None:
+            raise ValueError(f'The status strip veneer slot {at:#x} is not free')
+        end = int(region['end'], 16)
+        slots += [s for s in range((at+3) & ~3, end-7, 8) if output[s:s+8] == b'\xff'*8]
+        free.remove(region)
+
+    def route(call, base):
+        if not slots:
+            raise ValueError('No room for another status strip veneer')
+        at = slots.pop(0)
+        veneer = Thumb(at)
+        veneer.ldr_lit(3, base | 1)
+        veneer._fixed(0x4718)
+        place(output, at, veneer.assemble(), 8)
+        output[call:call+4] = bl_bytes(call, at)
+        return at
+
     hooks = ((TITLE_BACKGROUND_CALL, TITLE_BACKGROUND, STRIP+22, 'window title (rows 0-39 cleared)'),
              (MENU_TITLE_CALL, MENU_TITLE, STRIP, 'main menu title (rows 0-17 cleared)'))
-    veneer_at = STRIP_VENEER
     for call, target, rows, what in hooks:
         if image[call:call+4] != bl_bytes(call, target):
             raise ValueError(f'Unexpected call at {call:#x}')
@@ -810,18 +912,13 @@ def status_strip(image, output, free):
         base = take_free(free, size, 0)
         code = helper(base, base+body, rows, target)
         place(output, base, code.assemble()+bytes(8), size)
-        veneer = Thumb(veneer_at)
-        veneer.ldr_lit(3, base | 1)
-        veneer._fixed(0x4718)                 # bx r3 (r3 is free: the call passes r0 only)
-        data = veneer.assemble()
-        output[veneer_at:veneer_at+len(data)] = data
-        output[call:call+4] = bl_bytes(call, veneer_at)
+        veneer_at = route(call, base)
         changes += [dict(start=hex(base), size=size, kind=f'status strip: {what}'),
-                    dict(start=hex(veneer_at), size=len(data), kind='status strip: veneer'),
+                    dict(start=hex(veneer_at), size=8, kind='status strip: veneer'),
                     dict(start=hex(call), size=4, kind=f'{what}: call through the status strip')]
-        veneer_at += len(data)
     # A status item changed (signal, battery, ...): the firmware repaints the status bar
-    # of the focused window if it has one. A window with a title has the strip instead:
+    # of the focused window if it has one. A window with a title (or the main menu,
+    # whose title is not control 0xa8) has the strip instead:
     # it is repainted and sent to the display at once. Other windows (applications) stay.
     if image[STATUS_UPDATE_CHECK:STATUS_UPDATE_CHECK+4] != bl_bytes(STATUS_UPDATE_CHECK, HAS_STATUS_BAR):
         raise ValueError('Unexpected status update')
@@ -839,7 +936,13 @@ def status_strip(image, output, free):
         code.ldr_lit(3, TITLE_OF | 1)
         code.bl('via_r3')
         code.cmp(0, 0)
+        code.b('strip', 'ne')
+        code.movs(0, MAIN_MENU_WINDOW)
+        code.ldr_lit(3, IS_FOCUS_WINDOW | 1)
+        code.bl('via_r3')
+        code.cmp(0, 0)
         code.b('none', 'eq')
+        code.label('strip')
         code.ldr_lit(0, MAIN_LAYER)
         code.ldr_lit(1, 176*2*STRIP)
         code.ldr_lit(3, MEMCLR | 1)
@@ -873,16 +976,74 @@ def status_strip(image, output, free):
     base = take_free(free, body+8, 0)
     code = updater(base, base+body)
     place(output, base, code.assemble()+bytes(8), body+8)
-    veneer = Thumb(veneer_at)
-    veneer.ldr_lit(3, base | 1)
-    veneer._fixed(0x4718)
-    data = veneer.assemble()
-    output[veneer_at:veneer_at+len(data)] = data
-    output[STATUS_UPDATE_CHECK:STATUS_UPDATE_CHECK+4] = bl_bytes(STATUS_UPDATE_CHECK, veneer_at)
+    veneer_at = route(STATUS_UPDATE_CHECK, base)
     changes += [dict(start=hex(base), size=body+8, kind='status strip: repaint on status changes in titled windows'),
-                dict(start=hex(veneer_at), size=len(data), kind='status strip: veneer'),
+                dict(start=hex(veneer_at), size=8, kind='status strip: veneer'),
                 dict(start=hex(STATUS_UPDATE_CHECK), size=4, kind='status update: through the status strip')]
-    veneer_at += len(data)
+    # Animated items (the battery while charging): the status bar keeps its frame timer
+    # only while its window has the focus (MMK_IsFocusWin at the end of the paint and of
+    # the timer step). The idle bar painted in the strip of a titled window passes too;
+    # after a timer step the strip is repainted (black, current frames, clock) and sent.
+    for call, repaint, what in ((ANIM_PAINT_CHECK, False, 'paint'), (ANIM_TIMER_CHECK, True, 'timer step')):
+        if image[call:call+4] != bl_bytes(call, IS_FOCUS_WINDOW):
+            raise ValueError(f'Unexpected status bar focus check at {call:#x}')
+        body = len(anim_gate(Thumb, DRY, DRY+4, clock, repaint).assemble())
+        base = take_free(free, body+8, 0)
+        code = anim_gate(Thumb, base, base+body, clock, repaint)
+        place(output, base, code.assemble()+bytes(8), body+8)
+        veneer_at = route(call, base)
+        changes += [dict(start=hex(base), size=body+8, kind=f'status strip: animation timer kept ({what})'),
+                    dict(start=hex(veneer_at), size=8, kind='status strip: veneer'),
+                    dict(start=hex(call), size=4, kind=f'status bar {what}: focus check through the status strip')]
+        if not repaint:
+            paint_gate = base
+    # The timer step draws the next frames (with their background) before that check.
+    # The idle bar never gets MSG_LOSE_FOCUS when the strip goes away (a window without
+    # a title, the recorder, opens over a titled one): its next step would draw the
+    # battery over that window. So the step first asks the paint check; when the bar is
+    # not on screen the timer stops and nothing is drawn.
+    if image[ANIM_TIMER_CALL:ANIM_TIMER_CALL+4] != bl_bytes(ANIM_TIMER_CALL, ANIM_TIMER_STEP):
+        raise ValueError('Unexpected status bar timer call')
+
+    def timer_guard(base):
+        code = Thumb(base)
+        code.push(4, 5, 'lr')
+        code.mov(4, 0)                        # the status bar control
+        code.mov(5, 1)                        # the timer id
+        code.movs(0, ANIM_TIMER_ID)
+        code.ldrb_reg(0, 4, 0)
+        code.alu('cmp', 0, 5)
+        code.b('step', 'ne')                  # another timer: the step ignores it
+        code.ldr_imm(0, 4, 0xc)
+        code.ldr_lit(3, CONTROL_WINDOW | 1)
+        code.bl('via_r3')
+        code.ldr_lit(3, paint_gate | 1)
+        code.bl('via_r3')
+        code.cmp(0, 0)
+        code.b('step', 'ne')
+        code.mov(0, 4)
+        code.ldr_lit(3, ANIM_TIMER_STOP | 1)
+        code.bl('via_r3')
+        code.movs(0, 1)                       # handled
+        code.b('out')
+        code.label('step')
+        code.mov(0, 4)
+        code.mov(1, 5)
+        code.ldr_lit(3, ANIM_TIMER_STEP | 1)
+        code.bl('via_r3')
+        code.label('out')
+        code.pop(4, 5)
+        code.pop(3)
+        code.label('via_r3')
+        code._fixed(0x4718)
+        return code
+    body = len(timer_guard(DRY).assemble())
+    base = take_free(free, body, 0)
+    place(output, base, timer_guard(base).assemble(), body)
+    veneer_at = route(ANIM_TIMER_CALL, base)
+    changes += [dict(start=hex(base), size=body, kind='status strip: animation timer stopped while the strip is not shown'),
+                dict(start=hex(veneer_at), size=8, kind='status strip: veneer'),
+                dict(start=hex(ANIM_TIMER_CALL), size=4, kind='status bar timer: through the status strip guard')]
     # Every minute (MISC_MSG_RTC_MIN) the clock follows: the handler's call of an empty
     # function becomes a status update (the strip of a titled window, with the clock).
     if image[MINUTE_EMPTY_CALL:MINUTE_EMPTY_CALL+4] != bl_bytes(MINUTE_EMPTY_CALL, EMPTY_FUNCTION) \
@@ -890,9 +1051,7 @@ def status_strip(image, output, free):
         raise ValueError('Unexpected minute handler')
     output[MINUTE_EMPTY_CALL:MINUTE_EMPTY_CALL+4] = bl_bytes(MINUTE_EMPTY_CALL, STATUS_UPDATE)
     changes.append(dict(start=hex(MINUTE_EMPTY_CALL), size=4, kind='every minute: status update (the strip clock)'))
-    region['start'] = hex((veneer_at+3) & ~3)
-    region['size'] = int(region['end'], 16)-int(region['start'], 16)
-    changes.append(dict(start=hex(STRIP_VENEER), size=0, kind=f'status strip: {theme} theme and {windows} window rectangles shifted'))
+    changes.append(dict(start=hex(STRIP_VENEERS[0]), size=0, kind=f'status strip: {theme} theme and {windows} window rectangles shifted'))
     return changes
 
 
@@ -969,6 +1128,25 @@ RECORDER_DIGITS_NEW = [(60+14*k, 75) for k in range(8)]
 # (10, 0)-(100, 15), glyphs on rows 2..14, 3 rows above the volume "3" on the right.
 RECORDER_HEADING = 0x6e13d0
 RECORDER_HEADING_OLD, RECORDER_HEADING_DOWN = (10, 0, 100, 15), 3
+# The volume (0x576c3c): its area (148, 0)-(175, 22) is cleared, the speaker drawn at
+# (148, 3) and the number at x 148+15 = 163 up to the edge (175): 13 px. "10" in the main
+# font (7 px digits) is 14 px wide, does not fit and is drawn as a dot. The left x is
+# one instruction (movs r1, #148): 4 px further left the number has 17 px.
+RECORDER_VOLUME_X = 0x576c58
+RECORDER_VOLUME_OLD, RECORDER_VOLUME_LEFT = 148, 4
+# The players draw their volume the same way, the speaker and the cleared area from
+# their layout tables (x 150), the number at a fixed x 163 (movs r0, #163). The tables
+# are read elsewhere too, so only the number moves: the speaker with its waves covers
+# x 151..160, digits start with one blank column, "10" needs 14 px. From x 161: 15 px.
+PLAYER_VOLUME_X = ((0x5ae30a, 'audio player'), (0x1bc528, 'video player'))
+PLAYER_VOLUME_OLD, PLAYER_VOLUME_LEFT = 163, 2
+# The symbol picker ("Выбрать символ", from the editor's *): its grid area is built in
+# code (0x1e2580) as (2, 22)-(172, 195); painting, the selection and the keys all take it
+# from there. The top row (cells 23..49) lay under the title (18..39). The top is one
+# instruction (movs r2, #22): 18 px lower, the grid starts under the title and its four
+# rows (32 px apart) end at 168.
+SYMBOL_GRID_TOP = 0x1e25a8
+SYMBOL_GRID_OLD, SYMBOL_GRID_DOWN = 22, 18
 
 
 def recorder_time(image, output):
@@ -980,8 +1158,27 @@ def recorder_time(image, output):
         raise ValueError('Unexpected recorder heading')
     x0, y0, x1, y1 = RECORDER_HEADING_OLD
     struct.pack_into('>4I', output, RECORDER_HEADING, x0, y0+RECORDER_HEADING_DOWN, x1, y1+RECORDER_HEADING_DOWN)
+    if struct.unpack_from('>H', image, RECORDER_VOLUME_X)[0] != 0x2100 | RECORDER_VOLUME_OLD:   # movs r1, #148
+        raise ValueError('Unexpected recorder volume position')
+    struct.pack_into('>H', output, RECORDER_VOLUME_X, 0x2100 | RECORDER_VOLUME_OLD-RECORDER_VOLUME_LEFT)
     return [dict(start=hex(RECORDER_DIGITS), size=32, kind='recorder: time digits closer, away from the edge'),
-            dict(start=hex(RECORDER_HEADING), size=16, kind=f'recorder: heading {RECORDER_HEADING_DOWN} px lower')]
+            dict(start=hex(RECORDER_HEADING), size=16, kind=f'recorder: heading {RECORDER_HEADING_DOWN} px lower'),
+            dict(start=hex(RECORDER_VOLUME_X), size=2, kind=f'recorder: volume {RECORDER_VOLUME_LEFT} px left ("10" fits)')] + [
+        player_volume(image, output, at, what) for at, what in PLAYER_VOLUME_X]
+
+
+def player_volume(image, output, at, what):
+    if struct.unpack_from('>H', image, at)[0] != 0x2000 | PLAYER_VOLUME_OLD:      # movs r0, #163
+        raise ValueError(f'Unexpected {what} volume position')
+    struct.pack_into('>H', output, at, 0x2000 | PLAYER_VOLUME_OLD-PLAYER_VOLUME_LEFT)
+    return dict(start=hex(at), size=2, kind=f'{what}: volume number {PLAYER_VOLUME_LEFT} px left ("10" fits)')
+
+
+def symbol_grid(image, output):
+    if struct.unpack_from('>H', image, SYMBOL_GRID_TOP)[0] != 0x2200 | SYMBOL_GRID_OLD:      # movs r2, #22
+        raise ValueError('Unexpected symbol grid top')
+    struct.pack_into('>H', output, SYMBOL_GRID_TOP, 0x2200 | SYMBOL_GRID_OLD+SYMBOL_GRID_DOWN)
+    return [dict(start=hex(SYMBOL_GRID_TOP), size=2, kind=f'symbol picker: grid {SYMBOL_GRID_DOWN} px lower')]
 
 
 def calculator_layout(image, output):
@@ -1194,6 +1391,7 @@ def build(image, icons=ICONS):
     changes += calendar_month_line(image, output)
     changes += calculator_layout(image, output)
     changes += recorder_time(image, output)
+    changes += symbol_grid(image, output)
     changes += tab_page_number(image, output)
     changes += wait_animation(image, output, free)
     changes += green_options(image, output)
