@@ -35,6 +35,10 @@ kernel32.WriteFile.argtypes = [wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD
                                ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
 kernel32.SetCommTimeouts.argtypes = [wintypes.HANDLE, ctypes.POINTER(COMMTIMEOUTS)]
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.EscapeCommFunction.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel32.GetCommModemStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+MS_CTS_ON, MS_DSR_ON, MS_RING_ON, MS_RLSD_ON = 0x10, 0x20, 0x40, 0x80
+SETRTS, SETDTR = 3, 5
 
 
 def open_port(name):
@@ -44,6 +48,11 @@ def open_port(name):
     # Return from ReadFile after 200 ms even when nothing came.
     timeouts = COMMTIMEOUTS(0xffffffff, 0xffffffff, 200, 0, 2000)
     kernel32.SetCommTimeouts(handle, ctypes.byref(timeouts))
+    # "Ready to receive" for the phone: the B220 firmware does not transmit
+    # while the peer's RFCOMM modem status says it is not ready
+    # ("[BT]SPP_Tx_Int_Enable, ... peer device rx is not ready").
+    for function in (SETRTS, SETDTR):
+        kernel32.EscapeCommFunction(handle, function)
     return handle
 
 
@@ -55,11 +64,60 @@ def read(handle, size=512):
     return buffer.raw[:got.value]
 
 
+def modem_status(handle):
+    """CTS/DSR/RLSD of the remote side (RFCOMM modem status), or None."""
+    bits = wintypes.DWORD(0)
+    return bits.value if kernel32.GetCommModemStatus(handle, ctypes.byref(bits)) else None
+
+
 def write(handle, data):
+    """May write less than asked when the write timeout passes."""
     done = wintypes.DWORD(0)
     if not kernel32.WriteFile(handle, data, len(data), ctypes.byref(done), None):
         raise OSError(f'WriteFile failed: Windows error {ctypes.get_last_error()}')
     return done.value
+
+
+def serve(handle, outgoing, on_data, note, stopped=lambda: False):
+    """The COM port loop of the proxy: sends everything queued in `outgoing`
+    (nothing is dropped: a write that times out is continued, with reads in
+    between so the phone's data keeps coming), passes received bytes to
+    on_data, and notes slow writes and changes of the remote modem status."""
+    # Reads return after 10 ms; a write gives up after 500 ms and is continued.
+    kernel32.SetCommTimeouts(handle, ctypes.byref(COMMTIMEOUTS(0xffffffff, 0xffffffff, 10, 0, 500)))
+    pending = b''
+    stalled_since = None
+    status = modem_status(handle)
+    note(f'line: {describe_status(status)}')
+    while not stopped():
+        if not pending and not outgoing.empty():
+            pending = outgoing.get()
+        if pending:
+            done = write(handle, pending)
+            pending = pending[done:]
+            if pending and not done:
+                now = time.monotonic()
+                if stalled_since is None:
+                    stalled_since = now
+                elif now - stalled_since > 2:
+                    note(f'phone takes no data for {now - stalled_since:.0f} s ({len(pending)} bytes waiting)')
+                    stalled_since = now
+            else:
+                stalled_since = None
+        data = read(handle, 4096)
+        if data:
+            on_data(data)
+        now_status = modem_status(handle)
+        if now_status != status:
+            status = now_status
+            note(f'line: {describe_status(status)}')
+
+
+def describe_status(bits):
+    if bits is None:
+        return 'unknown'
+    names = [name for name, bit in (('CTS', MS_CTS_ON), ('DSR', MS_DSR_ON), ('RLSD', MS_RLSD_ON)) if bits & bit]
+    return ' '.join(names) or 'all off'
 
 
 def main():

@@ -17,6 +17,10 @@ public class TextBox extends Screen {
     private static final String[] LATIN = {" 0", ".,?!-:/@_'&=1", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7",
         "tuv8", "wxyz9"};
     private static final int TAP_MS = 1000;
+    /* A repeat sooner than this after the press is not a hold: on the B220 the
+       firmware sends one right after a short tap of '1', which turned every
+       '.' into '1'. */
+    private static final int HOLD_MS = 700;
 
     private StringBuffer text = new StringBuffer();
     private int maxSize, constraints, caret, mode;
@@ -111,6 +115,7 @@ public class TextBox extends Screen {
         long now = System.currentTimeMillis();
         int digit = code >= '0' && code <= '9' ? code - '0' : -1;
         if (digit >= 0 && kind == Events.KEY_REPEATED) {
+            if (lastKey == code && now - lastTime < HOLD_MS) return;
             // Holding a digit: the digit itself instead of the letter.
             if (pending && lastKey == code) type((char) code, true);
             pending = false;

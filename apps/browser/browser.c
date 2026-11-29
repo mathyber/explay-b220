@@ -15,7 +15,6 @@ soft key - address; right soft key - back; * - reload; # - start page. The
 address and field editor uses multi-tap. */
 #include "go1.h"
 #include "bearssl.h"
-#include "../btnet.c"  /* internet over Bluetooth, BT_NET_RU.md */
 
 typedef go1_u32 u32;
 typedef unsigned short u16;
@@ -2211,7 +2210,7 @@ static void draw(void) {
 __attribute__((used, section(".entry")))
 u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
     (void)parameter;
-    api = btnet_api(program_api);  /* Bluetooth instead of GPRS with E:\BTNET.TXT */
+    api = program_api;  /* the loader picks GPRS or Bluetooth (BT_NET_RU.md) */
     if (api->size < __builtin_offsetof(Go1Api, alloc_static)) {
         if (message == GO1_OPEN || message == GO1_PAINT) {
             api->fill(0, 0, 176, 176, 0);
@@ -2245,7 +2244,6 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
         api->timer(0, 0);
         if (sock) { api->tcp_close(sock); sock = 0; }
         if (gz_in) { api->free(gz_in); api->free(gz_window); gz_in = gz_window = 0; }
-        btnet_close();
         return 1;
     }
     if (message == GO1_TIMER) {

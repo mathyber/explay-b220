@@ -18,7 +18,10 @@ linked at 0 and runs from RAM in the firmware MMI task.
 
 The loader calls the entry for GO1_OPEN after loading and then for each key,
 timer and repaint message of the window. A long press of the right soft key
-returns to the list; api->exit() does the same from the program. */
+returns to the list; api->exit() does the same from the program. So does the
+red key (its press or release), unless the program answers that message with
+GO1_KEEP: then it stays and ends itself with api->exit() (the JVM does, to give
+a MIDlet destroyApp first). */
 #ifndef GO1_H
 #define GO1_H
 
@@ -37,6 +40,7 @@ typedef unsigned int go1_u32;
 #define GO1_PAINT 0xf024u
 #define GO1_TIMER 0xf020u  /* parameter: timer id */
 #define GO1_CLOSE 0xf022u  /* last call before unloading: free your allocations */
+#define GO1_KEEP 2u  /* answer to a red key message: the program ends by itself */
 
 /* Key messages are kind | code. A short press gives PRESS then RELEASE; holding
    gives PRESS, REPEAT..., LONG, REPEAT... and LONG_RELEASE. All keys, including

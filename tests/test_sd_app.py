@@ -325,8 +325,8 @@ class NativeVmTests(unittest.TestCase):
             self.assertIn(line,calls['texts'])
         event(0xfa1b);event(0xf022)  # OK after the end exits; closing frees everything
         self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-        # Failed opens: the missing file and E:\BTNET.TXT (apps/btnet.c looks for it).
-        self.assertEqual(calls['closed'],len([o for o in calls['opens'] if o[0] not in ('E:\\MISSING','E:\\BTNET.TXT')]))
+        # Failed opens: the missing file and the Bluetooth settings (patches/bt_net.c).
+        self.assertEqual(calls['closed'],len([o for o in calls['opens'] if o[0] not in ('E:\\MISSING','E:\\APPS\\BTNET.CFG')]))
 
     @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
     def test_java_vm_lists_jars_and_returns_to_the_list(self):
@@ -633,9 +633,10 @@ class NativeVmTests(unittest.TestCase):
         self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
 
     def test_http_over_bluetooth_through_the_proxy_never_overflows_the_fifo(self):
-        # NETTEST with E:\BTNET.TXT: apps/btnet.c on the CPU, the firmware SPP
-        # replaced by a model of its 5120-byte receive FIFO, tools.bt_proxy.Proxy
-        # behind it and a local HTTP server whose answer is larger than the window.
+        # NETTEST through the loader with "Интернет через ПК" switched on
+        # (patches/bt_net.c), the firmware SPP replaced by a model of its 5120-byte
+        # receive FIFO, tools.bt_proxy.Proxy behind it and a local HTTP server
+        # whose answer is larger than the window.
         import socketserver,threading
         from tools.bt_proxy import Proxy
         body=bytes(range(256))*80
@@ -648,17 +649,47 @@ class NativeVmTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
         program=compile_native(ROOT/'apps/card_nettest.c')
-        files={'E:\\APPS.LST':b'DEMO.GO1\r\n','E:\\DEMO.GO1':program,'E:\\BTNET.TXT':b'34:7D:F6:F5:67:CE\r\n'}
+        # Settings as saved by the settings window: on, this computer.
+        address=bytes.fromhex('CE67F5F67D34')
+        settings=struct.pack('>4I',0x42544e31,0,1,0)+address+bytes(2)+'PC'.encode('utf-16-be').ljust(44,b'\0')
+        files={'E:\\APPS.LST':b'DEMO.GO1\r\n','E:\\DEMO.GO1':program,'E:\\APPS\\BTNET.CFG':settings}
         event,calls=self.fixture(program,files=files,budget=3000000)
         uc=self.last_uc;spp=0x04383574;fifo=5120;log=[];peak=[0];writes=[]
+        # The Static Byte Heap (its buffers are allocated once, from there).
+        uc.mem_write(0x042c4cc0,struct.pack('>8I',0x42595445,0,0,0,0,0,0x04100000,0x80000))
+        uc.mem_write(0x04100000,struct.pack('>II',0x04180000,0xffffeeee))
         def word(offset):return struct.unpack('>I',bytes(uc.mem_read(spp+offset,4)))[0]
         def set_word(offset,value):uc.mem_write(spp+offset,struct.pack('>I',value))
-        def to_phone(data):  # the BT task filling the FIFO
-            write,read=word(0x10),word(0x14)
-            used=(write-read)%fifo
-            self.assertLess(used+len(data),fifo,'the proxy overflowed the firmware FIFO')
-            for i,b in enumerate(data):uc.mem_write(spp+0x60+(write+i)%fifo,bytes([b]))
-            set_word(0x10,(write+len(data))%fifo);peak[0]=max(peak[0],used+len(data))
+        # The firmware receive path (SPP_handleDataInd 0x5f4e32, FIFO write
+        # 0x5f463c): RFCOMM chunks of varying size; a chunk that does not fit
+        # before the end of the FIFO goes to its start (the tail is dropped),
+        # then the data callback gets {0x100c0002, status, length, FIFO base}.
+        # Chunks are delivered between CPU runs: the callback is guest code.
+        pending=[];outstanding=[];sizes=[300,17,127,1,250,64,199,3];wraps=[0]
+        def to_phone(data):
+            while data:
+                size=sizes[len(pending)%len(sizes)]
+                pending.append(data[:size]);data=data[size:]
+        def deliver():
+            while pending:
+                chunk=pending.pop(0);w,r=word(0x10),word(0x14)
+                while outstanding and r in [p+n for p,n in outstanding]:  # what the phone has taken
+                    outstanding.pop(0)
+                pos=w if w+len(chunk)<fifo else 0
+                wraps[0]+=pos==0 and w>0
+                if pos==0 and w+len(chunk)>=fifo:
+                    self.assertLess(len(chunk),r,'no room at the start: the firmware drops the chunk')
+                if outstanding and pos<=r and r!=w:
+                    self.assertLessEqual(pos+len(chunk),r,'the chunk overwrote unread data')
+                uc.mem_write(spp+0x60+pos,chunk);set_word(0x10,pos+len(chunk))
+                outstanding.append((pos,len(chunk)))
+                peak[0]=max(peak[0],sum(n for _,n in outstanding))
+                callback=word(0x18)
+                if callback:
+                    uc.mem_write(0x04002000,struct.pack('>IIII',0x100c0002,0,len(chunk),spp+0x60))
+                    uc.reg_write(UC_ARM_REG_R0,0x04002000);uc.reg_write(UC_ARM_REG_SP,0x4000d000)
+                    uc.reg_write(UC_ARM_REG_LR,0x4000f001);uc.reg_write(UC_ARM_REG_CPSR,0x2f3)
+                    uc.emu_start(callback,0x4000f000,count=10000)
         proxy=Proxy(to_phone,log.append,resolve=lambda host:'127.0.0.1',redirect=lambda target:('127.0.0.1',port))
         self.addCleanup(proxy.close_all)
         kinds=[];handle=proxy.handle
@@ -667,7 +698,7 @@ class NativeVmTests(unittest.TestCase):
         def firmware(uc,pc,size,_):
             r0,r1=uc.reg_read(UC_ARM_REG_R0),uc.reg_read(UC_ARM_REG_R0+1);result=0
             if pc==0x2474f2:
-                self.assertEqual(bytes(uc.mem_read(r0,6)),bytes.fromhex('CE67F5F67D34'))
+                self.assertEqual(bytes(uc.mem_read(r0,6)),address)
                 uc.mem_write(spp,b'\1')  # linked
             elif pc==0x247578:
                 # One message at a time, never longer than maxMsgSize (+0x38): the
@@ -676,12 +707,8 @@ class NativeVmTests(unittest.TestCase):
                 self.assertLessEqual(r1,127)
                 set_word(0xc,r1);writes.append(r1)
                 proxy.feed(bytes(uc.mem_read(r0,r1)));result=r1
-            elif pc==0x2475be:  # Read_FIFO copies exactly r1 bytes
-                read=word(0x14)
-                self.assertLessEqual(r1,(word(0x10)-read)%fifo)
-                uc.mem_write(r0,bytes(uc.mem_read(spp+0x60+(read+i)%fifo,1)[0] for i in range(r1)))
-                set_word(0x14,(read+r1)%fifo);result=r1
-            elif pc==0x247530:log.append('callback')
+            elif pc==0x2475be:self.fail('Read_FIFO wraps on its own: the loader takes chunks itself')
+            elif pc==0x247530:log.append('callback');set_word(0x18,r0)
             elif pc==0x247556:log.append('release')
             uc.reg_write(UC_ARM_REG_R0,result)
             uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
@@ -693,18 +720,18 @@ class NativeVmTests(unittest.TestCase):
         # stopped reading, an old HELLO answer and the middle of an old page.
         # It must not count as the answer to the new HELLO.
         from tools.bt_proxy import frame
-        to_phone(frame(0x81,0,b'GO1BT\x01')+b'x-frame-options: DENY\r\n'*40)
+        to_phone(frame(0x81,0,b'GO1BT\x01')+b'x-frame-options: DENY\r\n'*40);deliver()
         event(0xf021);event(0xfa1b)
         stalled=False
         def run(runs):
             nonlocal stalled
             for _ in range(400):
-                event(0xf020,param=0x04001000);proxy.poll(0.005)
+                event(0xf020,param=0x04001000);deliver();proxy.poll(0.005);deliver()
                 set_word(0xc,0)  # the firmware has sent the last message
                 if not stalled and any(t=='Receiving...' for t in calls['texts']):
                     # The phone stops reading for a while: the proxy must stop at the window.
                     stalled=True
-                    for _ in range(40):proxy.poll(0.005)
+                    for _ in range(40):proxy.poll(0.005);deliver()
                 if calls['texts'].count('Done')>=runs or any('failed' in t for t in calls['texts']):break
         run(1)
         # OK repeats the request on the same link (it hung on the phone after one page).
@@ -712,8 +739,10 @@ class NativeVmTests(unittest.TestCase):
         texts=calls['texts']
         self.assertEqual(texts.count('Done'),2,texts[-6:])
         self.assertEqual(len(requests),2)
+        self.assertIn(('E:\\APPS\\BTNET.CFG',0x31),calls['opens'])  # settings read from the card
         self.assertIn(b'proxy answered: ready',files['E:\\BTNET.LOG'])
-        self.assertIn(b'old bytes dropped 930',files['E:\\BTNET.LOG'])
+        self.assertIn(b'old data dropped',files['E:\\BTNET.LOG'])
+        self.assertNotIn(b'lost',files['E:\\BTNET.LOG'])  # no chunk the firmware had to drop
         self.assertNotIn(b'bad frame',files['E:\\BTNET.LOG'])
         self.assertIn('Done',texts,texts[-6:])
         self.assertIn(str(len(answer)),texts)
@@ -722,10 +751,12 @@ class NativeVmTests(unittest.TestCase):
         # 20 KB through a 1 KB window: the phone gave it back many times.
         self.assertGreaterEqual(kinds.count(6),len(answer)//1024)
         self.assertTrue(stalled)
+        self.assertGreater(wraps[0],3)  # chunks went to the start of the FIFO several times
         self.assertGreater(peak[0],1000)
         self.assertLessEqual(peak[0],1024+4*3)
         event(0xf022)
-        self.assertEqual(log[0],'callback');self.assertEqual(log[-1],'release')
+        # The callback is in ROM: registered once, kept for later programs.
+        self.assertEqual(log.count('callback'),1);self.assertNotIn('release',log)
 
     def test_title_replaces_the_file_name_in_the_list(self):
         program=compile_native(ROOT/'apps/card_native.c',icon=ROOT/'jvm/phone_main.png',title='Тест: Ява')
@@ -844,6 +875,29 @@ class NativeVmTests(unittest.TestCase):
         event,calls=self.fixture(b'',files={'E:\\DEMO.BIN':b''})
         self.assertEqual(event(0xf021)['catalog_state']['count'],0)
         self.assertIn('E:\\APPS\\*.GO1',calls['texts'])
+
+    def test_more_pages_show_page_number_and_scroll_bar(self):
+        event,calls=self.fixture(b'',files={f'E:\\APPS\\P{i:02d}.GO1':b'' for i in range(14)})
+        event(0xf021)
+        self.assertIn('1/3',calls['texts'])
+        self.assertIn((172<<16|32,(174<<16)|171,0x2104),calls['rects'])  # the track
+        for _ in range(6):event(0xfa02)
+        self.assertIn('2/3',calls['texts'])
+        event,calls=self.fixture(b'',files={f'E:\\APPS\\P{i:02d}.GO1':b'' for i in range(6)})
+        event(0xf021)
+        self.assertFalse([t for t in calls['texts'] if '/' in t])  # one page: no number
+
+    def test_red_key_ends_any_program(self):
+        program=compile_native(ROOT/'apps/card_native.c')  # it does not handle the red key itself
+        event,calls=self.fixture(program)
+        event(0xf021);event(0xfa1b)
+        back=event(0xfa18)
+        self.assertEqual((back['mode'],back['status']),(0,0))
+        self.assertEqual(event(0xfb18)['mode'],0)  # its release stays in the list
+        event(0xfa1b);self.assertEqual(event(0xfb18)['mode'],0)  # a lone release ends it too
+        event,calls=self.fixture(assemble((ROOT/'apps/card_demo.go1asm').read_text()))
+        event(0xf021);self.assertEqual(event(0xfa1b)['mode'],1)
+        self.assertEqual(event(0xfa18)['mode'],0)
 
 
 if __name__=='__main__':unittest.main()

@@ -104,6 +104,7 @@ static void stop_timer(void) {
 typedef u32 (*PostUpdate)(u32);
 static void repaint_all(void) { FN(0x4d67d3,PostUpdate)(2); }
 static const Go1Api api;
+static void bt_app_closed(void);  /* bt_net.c */
 static void release(void) {
     stop_timer();
     /* A native program frees its own allocations on GO1_CLOSE. */
@@ -116,6 +117,7 @@ static void release(void) {
         FN(0x6a5469,Free)((void *)S->code);
         S->code=0;
     }
+    bt_app_closed();
 }
 static void release_all(void) {
     release();
@@ -248,9 +250,24 @@ static void menu(void) {
     }
     u32 first=0;
     while (CAT->selected>=first+6) first+=6;
+    /* More than one page: "page/pages" at the right of the header and a
+       scroll bar along the right edge, its thumb on the current page. */
+    u32 pages=(CAT->count+5)/6,page=first/6,width=176;
+    if (pages>1) {
+        u16 label[8]; u32 k=0;
+        if (page+1>=10) label[k++]=(u16)('0'+(page+1)/10);
+        label[k++]=(u16)('0'+(page+1)%10); label[k++]='/';
+        if (pages>=10) label[k++]=(u16)('0'+pages/10);
+        label[k++]=(u16)('0'+pages%10);
+        text_wide_at(176-4-k*7,4,label,k,0xbdf7,TEXT_LEFT);
+        u32 top=32,height=140,thumb=height/pages;
+        fill(172,top,3,height,0x2104);
+        fill(172,top+page*height/pages,3,page+1==pages?height-page*height/pages:thumb,0x07ff);
+        width=170;
+    }
     for (u32 i=0;i<6 && first+i<CAT->count;i++) {
         u32 n=first+i,selected=n==CAT->selected,y=32+i*24;
-        if (selected) fill(0,y,176,20,0x2104);
+        if (selected) fill(0,y,width,20,0x2104);
         u32 color=selected?0x07ff:0xffff,length=0;
         while (length<GO1_TITLE_MAX && CAT->titles[n][length]) length++;
         /* Capitals take rows +3..+11 of the text box: +2 centres them in the 20-row bar. */
@@ -489,12 +506,13 @@ static u32 api_write(u32 handle,const void *data,u32 size) {
 static u32 api_remove(const u16 *path) { return FN(0x5edf3d,Path2)(path,0); }
 static u32 api_make_dir(const u16 *path) { return FN(0x5ede71,Path1)(path); }
 static u32 api_rename(const u16 *from,const u16 *to) { return FN(0x5ee04b,Rename)(from,to,0); }
+#include "bt_net.c"  /* internet over Bluetooth and its Settings -> Bluetooth item */
 static const Go1Api api={GO1_API_VERSION,sizeof(Go1Api),api_alloc,api_free,api_open,api_size,api_read,
                          api_close,fill,api_text,api_exit,api_heap_free,api_screen,api_flush,
                          api_timer,api_ms,api_seek,api_open_wide,api_text_wide,
                          api_find_first,api_find_next,api_find_close,api_text_at,
-                         api_net_start,api_net_state,api_dns,api_tcp_open,api_tcp_connect,
-                         api_tcp_send,api_tcp_recv,api_tcp_close,api_clock,
+                         go_net_start,go_net_state,go_dns,go_tcp_open,go_tcp_connect,
+                         go_tcp_send,go_tcp_recv,go_tcp_close,api_clock,
                          api_create,api_open_update,api_open_append,api_write,api_remove,api_make_dir,api_rename,
                          api_alloc_static};
 /* Relocate a GO1N file in place: the image starts after the 32-byte header,
@@ -562,6 +580,19 @@ static int load(void) {
     S->checksum=sum; S->status=0;
     return 1;
 }
+/* The red key (press or release) ends any program and returns to the list,
+   unless a native program answers GO1_KEEP: the JVM does, to give a MIDlet
+   destroyApp first, and ends by itself. */
+static void red_key(u32 win,u32 message) {
+    if (S->mode==2 && S->code && !S->status) {
+        S->event=message; S->steps++; NATIVE_WINDOW=win;
+        u32 answer=FN(S->pc,Go1Entry)(&api,message,0);
+        if (answer==GO1_KEEP && S->status!=EXIT_REQUESTED) return;
+    }
+    u32 native=S->mode==2;
+    release(); S->mode=0; S->status=0; menu();
+    if (native) repaint_all();
+}
 static void run(u32 win,u32 event,u32 param) {
     if (!S->code || S->status) return;
     if (S->mode==2) {
@@ -622,8 +653,10 @@ u32 game_handler(u32 win,u32 msg,u32 param) {
         }
         if (msg==0xf024 || msg==0xf025 || msg==0x40000014) { menu(); return 1; }
         if ((msg>=0xfa00 && msg<0xfa17) || msg==0xfa1b || msg==0xf001) return 1;
+        if (msg==0xfb18) return 1;  /* release of the red key that just ended a program */
         return original(win,msg,param);
     }
+    if (msg==0xfa18 || msg==0xfb18) { red_key(win,msg); return 1; }
     if (S->mode==2 && !S->status) {
         /* Native programs get every key, soft keys included; a long press
            of the right soft key is the loader's way back to the list. */

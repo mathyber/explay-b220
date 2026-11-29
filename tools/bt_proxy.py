@@ -8,7 +8,10 @@ this program resolves names and opens the real TCP connections.
 
 Frames: u8 type, u8 id, u16 length (big-endian), payload. The phone gives each
 connection a window; DATA towards the phone never exceeds it, because the
-firmware receive FIFO (5120 bytes) asserts when it overflows.
+firmware receive FIFO (5120 bytes) asserts when it overflows. Protocol 2: ACK
+carries a u32, every byte of the connection the phone has read so far, and is
+repeated while the phone waits, so a lost ACK no longer stops a download.
+Protocol 1 phones send u16 increments.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +22,7 @@ import struct
 import sys
 import time
 
-VERSION = 1
+VERSION = 2
 MAX_DATA = 512
 MAGIC = b'GO1BT'
 
@@ -36,6 +39,7 @@ class Connection:
         self.ident, self.sock, self.target = ident, sock, target
         self.connected = False
         self.credit = 0
+        self.acked = 0          # protocol 2: bytes the phone has read
         self.outgoing = b''     # phone -> server, not yet accepted by the socket
         self.eof = False        # the server closed its side
         self.sent = self.received = 0
@@ -52,6 +56,7 @@ class Proxy:
         self.buffer = b''
         self.ready = False
         self.window = 0
+        self.version = VERSION
         self.connections = {}
         self.pending_dns = []
         self.executor = ThreadPoolExecutor(max_workers=4)
@@ -86,9 +91,10 @@ class Proxy:
                 return
             self.close_all()
             self.window = struct.unpack_from('>H', payload, 6)[0]
+            self.version = min(payload[5], VERSION)
             self.ready = True
             self.log(f'phone says hello: protocol {payload[5]}, window {self.window}')
-            self.send(frame(0x81, 0, MAGIC + bytes([VERSION])))
+            self.send(frame(0x81, 0, MAGIC + bytes([self.version])))
         elif not self.ready:
             return
         elif kind == DNS:
@@ -106,6 +112,13 @@ class Proxy:
             if c:
                 self.log(f'#{ident} closed by the phone ({c.sent} bytes up, {c.received} down)')
                 c.sock.close()
+        elif kind == ACK and len(payload) == 4:
+            c = self.connections.get(ident)
+            if c:
+                taken = struct.unpack('>I', payload)[0]
+                if c.received - self.window <= taken <= c.received and taken >= c.acked:
+                    c.acked = taken
+                    c.credit = self.window - (c.received - taken)
         elif kind == ACK and len(payload) == 2:
             c = self.connections.get(ident)
             if c:
@@ -197,15 +210,12 @@ class Proxy:
 
 
 def main():
-    from .bt_spp_echo import open_port, read, write, kernel32, COMMTIMEOUTS
-    import ctypes
+    from .bt_spp_echo import open_port, serve
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('port', help='Incoming Bluetooth COM port, e.g. COM16')
     parser.add_argument('--quiet', action='store_true', help='Do not print each connection')
     args = parser.parse_args()
     handle = open_port(args.port)
-    # Short reads: the loop also serves the sockets.
-    kernel32.SetCommTimeouts(handle, ctypes.byref(COMMTIMEOUTS(0xffffffff, 0xffffffff, 10, 0, 5000)))
 
     def log(text):
         if not args.quiet or 'hello' in text:
@@ -221,12 +231,7 @@ def main():
 
     def port_thread():
         try:
-            while True:
-                while not outgoing.empty():
-                    write(handle, outgoing.get())
-                data = read(handle, 4096)
-                if data:
-                    incoming.put(data)
+            serve(handle, outgoing, incoming.put, lambda text: incoming.put(('note', text)))
         except OSError as exc:
             incoming.put(exc)
 
@@ -242,7 +247,9 @@ def main():
             if isinstance(data, OSError):
                 print(f'{args.port}: {data}', flush=True)
                 break
-            if data:
+            if isinstance(data, tuple):
+                log(data[1])
+            elif data:
                 proxy.feed(data)
             proxy.poll(0.0)
             time.sleep(0.002)

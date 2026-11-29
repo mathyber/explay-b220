@@ -89,7 +89,10 @@ public class PlatformTest {
     static void keys(javax.microedition.lcdui.TextBox box, String keys) {
         for (int i = 0; i < keys.length(); i++) {
             char k = keys.charAt(i);
-            if (k == 'L') box.go1Key(go1.Events.KEY_REPEATED, keys.charAt(i - 1));  // hold the previous key
+            if (k == 'L') {  // hold the previous key
+                try { Thread.sleep(750); } catch (InterruptedException e) {}
+                box.go1Key(go1.Events.KEY_REPEATED, keys.charAt(i - 1));
+            } else if (k == 'r') box.go1Key(go1.Events.KEY_REPEATED, keys.charAt(i - 1));  // B220: a repeat right after a tap
             else box.go1Key(go1.Events.KEY_PRESSED, k == '<' ? -3 : k);
         }
     }
@@ -100,7 +103,7 @@ public class PlatformTest {
         keys(box, "22#2*##4440L5<<7");
         System.out.println("text [" + box.getString() + "] caret " + box.getCaretPosition());
         javax.microedition.lcdui.TextBox url = new javax.microedition.lcdui.TextBox("u", "", 20, 4);
-        keys(url, "2111");
+        keys(url, "21r11r");
         System.out.println("url [" + url.getString() + "]");
     }
 
