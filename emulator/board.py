@@ -30,6 +30,7 @@ from .rtc import Rtc
 from .jpeg import JpegEngine
 from .keypad import Keypad
 from .firmware import load_firmware
+from . import cpu_cost
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -179,10 +180,26 @@ class Board:
         self.uc.reg_write(UC_ARM_REG_CPSR, 0x2d3)
         # Time: block_serial counts 1/128 ms of guest time. With a profile CPU
         # speed the CPU runs in instruction slices (no per-block Python hook)
-        # and time advances by instructions; otherwise one block = one unit.
+        # and time advances by the cycles the phone would spend on them (profile
+        # "cost", emulator/cpu_cost.py); otherwise one block = one unit.
+        # Costs are kept in quarter cycles. Without "cost" every instruction
+        # costs one cycle and cycles_per_ms is instructions_per_ms.
         cpu = self.profile.get('cpu')
         self.sliced = bool(cpu) and self.fast_cpu
-        self.instructions_per_ms = int(cpu['instructions_per_ms']) if cpu else 0
+        cost = cpu.get('cost') if cpu else None
+        self.cost_weights = {k:v*4 for k,v in cpu_cost.parameters(cost).items()} if cost else None
+        self.cost_cache = {}
+        if cost:
+            self.cost_per_ms = int(cpu['cycles_per_ms'])*4
+            cheapest = min(v for k,v in self.cost_weights.items() if k.startswith('fetch_'))
+            # The most instructions the guest can run per ms: budgets and slice lengths.
+            self.instructions_per_ms = int(self.cost_per_ms//cheapest)
+            self.cpi = int(cheapest*2)  # running estimate of quarter cycles per instruction
+        else:
+            self.instructions_per_ms = int(cpu['instructions_per_ms']) if cpu else 0
+            self.cost_per_ms = self.instructions_per_ms*4
+            self.cpi = 4
+        self.slice_seed = 1
         self.slice_instructions = max(100,int(self.instructions_per_ms*float(cpu.get('slice_ms',0.5)))) if cpu else 0
         self.time_remainder = 0
         self.slice_credit = self.slice_clock_reads = 0
@@ -784,11 +801,32 @@ class Board:
 
     # ---------- instruction slices (profile "cpu") ----------
 
-    def _advance(self,instructions):
-        """Guest time for executed instructions: 128 units = 1 ms at instructions_per_ms."""
-        total = instructions*128+self.time_remainder
-        self.block_serial += total//self.instructions_per_ms
-        self.time_remainder = total%self.instructions_per_ms
+    def _advance(self,instructions,cost=None):
+        """Guest time for executed instructions at cost quarter cycles each
+        (default: the running estimate): 128 units = 1 ms at cycles_per_ms."""
+        total = instructions*(self.cpi if cost is None else cost)*128+self.time_remainder
+        self.block_serial += total//self.cost_per_ms
+        self.time_remainder = total%self.cost_per_ms
+
+    def _instruction_cost(self,pc,thumb):
+        """Quarter cycles of the instruction at pc (cached by its code bytes, which
+        change in RAM). Sampled at the end of each slice: the slice stops before
+        instruction i in proportion to how often i runs, so the samples average
+        to the cost per executed instruction."""
+        if self.cost_weights is None:
+            return 4
+        try:
+            code = bytes(self.uc.mem_read(pc,4))
+        except UcError:
+            return self.cpi
+        key = (pc,thumb,code)
+        cost = self.cost_cache.get(key)
+        if cost is None:
+            if len(self.cost_cache) > 200000:
+                self.cost_cache.clear()
+            found,_ = cpu_cost.features(code,pc,thumb)
+            cost = self.cost_cache[key] = max(1,round(cpu_cost.cycles(found,self.cost_weights)))
+        return cost
 
     POLL_INSTRUCTIONS = 16    # instructions credited per MMIO read (a polling-loop iteration)
     POLL_STREAK = 4           # time-register reads in one slice that make it a wait loop
@@ -812,9 +850,12 @@ class Board:
                 # A wait loop: the rest of the slice is spent waiting; end it now.
                 # Instructions run so far are estimated from the credited polls.
                 self.slice_ran = max(1,self.slice_credit)
-                credit = self.slice_instructions
+                self.slice_credit += self.slice_instructions
                 self.slice_waiting = True
                 self.uc.emu_stop()
+                # A whole slice of guest time (slice_ms), whatever the code costs.
+                self._advance(self.slice_instructions,self.cost_per_ms//self.instructions_per_ms)
+                return
         self.slice_credit += credit
         self._advance(credit)
 
@@ -868,7 +909,12 @@ class Board:
             units = self.next_timer_block-self.block_serial
             if units <= 0:
                 return 1
-            n = min(n,max(1,(units*self.instructions_per_ms-self.time_remainder+127)//128))
+            needed = units*self.cost_per_ms-self.time_remainder
+            n = min(n,max(1,(needed+128*self.cpi-1)//(128*self.cpi)))
+        if self.cost_weights is not None and n > 64:
+            # Vary the length so slice ends do not lock onto a loop's period.
+            self.slice_seed = (self.slice_seed*1103515245+12345)&0x7fffffff
+            n -= (self.slice_seed>>8)%(n//8)
         return n
 
     def _service(self,pc,thumb=None):
@@ -926,7 +972,10 @@ class Board:
                 left -= min(n,self.slice_ran)
             else:
                 left -= n
-                self._advance(max(0,n-self.slice_credit))
+                here = uc.reg_read(UC_ARM_REG_PC)
+                cost = self._instruction_cost(here,bool(uc.reg_read(UC_ARM_REG_CPSR)&0x20))
+                self.cpi = (self.cpi*7+cost+4)//8
+                self._advance(max(0,n-self.slice_credit),cost)
             if self.stop:
                 return
             here = uc.reg_read(UC_ARM_REG_PC)

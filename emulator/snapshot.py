@@ -33,14 +33,17 @@ STATE_FIELDS = {
     'lcd_backlight','last_window_id','nv_seed','loaded_flash','storage',
     'dma_gate','timer','block_serial','next_timer_block','timer_epoch',
     'lcd_dma','dma_enabled','full_lcd_frames','_lcd_frame_pixels','adc','time_remainder',
+    'cpi','slice_seed',
 }
+# Fields added later: snapshots saved before them load with the board's initial values.
+LATER_FIELDS = {'cpi','slice_seed'}
 DEVICES = ('flash','lcd','dsp','irq','keypad','jpeg','rtc')
 # Constructor-derived configuration, host execution controls and diagnostics.
 # Keeping this list explicit detects newly added state that needs a decision.
 EXCLUDED_FIELDS = {
     'profile','explore','fast_cpu','frame_callback','uc','ram','md','_cpsr_value',
     'mmio_windows','window_log_pointer','backlight_log_pointer','image_sha256','firmware',
-    'chip_id','known_registers','sliced','instructions_per_ms','slice_instructions','slice_credit','slice_clock_reads','slice_waiting','slice_ran','guest_deadline','idle_skips','idle_skipped_units','idle_irq_entries','flash_overlays','spi','spi_controllers',
+    'chip_id','known_registers','sliced','instructions_per_ms','cost_weights','cost_cache','cost_per_ms','slice_instructions','slice_credit','slice_clock_reads','slice_waiting','slice_ran','guest_deadline','idle_skips','idle_skipped_units','idle_irq_entries','flash_overlays','spi','spi_controllers',
     'countdown_timers','lcd_ports','pages','pending_frame_stop','stop_after_frames',
     'irq_entries','key_callbacks','dma_transfers','mmio_counts','mmio_pc_counts',
     'mmio_samples','mmio_tail','blocks','block_tail','logs','milestones',
@@ -341,7 +344,7 @@ def _load(archive,profile,frame_callback,firmware_path):
     board = Board(profile=profile,frame_callback=frame_callback,firmware_path=firmware_path,**options)
     if board.image_sha256 != manifest['firmware_sha256']:
         raise SnapshotError('Selected firmware changed while loading the snapshot')
-    if set(manifest['board']) != STATE_FIELDS:
+    if not STATE_FIELDS-LATER_FIELDS <= set(manifest['board']) <= STATE_FIELDS:
         raise SnapshotError('Invalid board state fields')
     state = {key:reader.decode(value) for key,value in manifest['board'].items()}
     devices = _devices(board)
@@ -380,7 +383,8 @@ def _load(archive,profile,frame_callback,firmware_path):
         initial = getattr(board,key)
         if initial is not None and type(value) is not type(initial) and not (key == 'nv_seed' and value is None):
             raise SnapshotError(f'Invalid board field type: {key}')
-    if any(type(state[k]) is not int or state[k] < 0 for k in ('block_serial','next_timer_block','timer_epoch','dma_enabled','full_lcd_frames','_lcd_frame_pixels','time_remainder')):
+    if any(type(state[k]) is not int or state[k] < 0 for k in ('block_serial','next_timer_block','timer_epoch','dma_enabled','full_lcd_frames','_lcd_frame_pixels','time_remainder')) or \
+            any(type(state.get(k,1)) is not int or state.get(k,1) <= 0 for k in LATER_FIELDS):
         raise SnapshotError('Invalid virtual clock/DMA/frame counters')
     for key,values in device_states.items():
         vars(devices[key]).update(values)
