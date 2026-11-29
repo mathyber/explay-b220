@@ -17,19 +17,20 @@ from .build_native_app import compile_native
 OUTPUT = ROOT/'analysis/editor'
 DEFAULT_OUT = ROOT/'analysis/phone-card/APPS/EDITOR.GO1'
 FONT = ROOT/'analysis/donor-fonts/font/NokiaStandardMultiscript.ttf'
+BOLD = ROOT/'analysis/donor-fonts/font/NokiaStandardMultiscript-Bold.ttf'
 
 
-def rasterise(pixels):
+def rasterise(pixels, path=FONT):
     """AF v1: BF-style glyph table, followed by packed 4-bit alpha masks.
 
     Crop excessive TTF line metrics to the actual character bounds. Each glyph
     starts on a byte boundary; its alpha pixels run across rows, high nibble first.
     Supersampling and stem gain follow the firmware's antialiased font approach.
     """
-    if not FONT.exists():
-        raise ValueError(f'Nokia font is missing: {FONT}')
+    if not path.exists():
+        raise ValueError(f'Nokia font is missing: {path}')
     scale = 4
-    font = ImageFont.truetype(str(FONT), pixels*scale)
+    font = ImageFont.truetype(str(path), pixels*scale)
     bounds = {c: font.getbbox(chr(c), anchor='ls') for c in CHARACTERS}
     top = math.floor(min(b[1] for b in bounds.values())/scale)
     bottom = math.ceil(max(b[3] for b in bounds.values())/scale)

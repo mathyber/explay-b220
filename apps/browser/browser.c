@@ -3,7 +3,7 @@
 
 Packet data and TCP come from the firmware (GO1 API), TLS 1.0-1.2 from
 BearSSL with the Mozilla root certificates (tools/build_browser.py), text in
-the GO1 JVM bitmap fonts (Latin, Cyrillic). HTML is read as a stream: text,
+antialiased Nokia Standard Multiscript (Latin, Cyrillic). HTML is read as a stream: text,
 headings, paragraphs, lists, links, image alt text and forms (sent by GET or
 POST); no scripts, styles or pictures. Cookies are kept while the browser
 runs; responses may come gzip- or deflate-compressed. A query without a dot
@@ -131,23 +131,34 @@ static void fill(int x, int y, int w, int h, u32 color) {
     }
 }
 
-/* Draws within rows clip_top..clip_bottom-1; returns the width. */
+/* One RGB565 channel: (fg*a + bg*(15-a) + 7)/15, the division as an exact multiply. */
+static u32 mix(u32 fg, u32 bg, u32 a) { return ((fg*a+bg*(15-a)+7)*2185) >> 15; }
+
+/* Antialiased Nokia glyphs (AF v1, tools/build_editor.py): 4-bit alpha, rows packed
+   across the glyph width, high nibble first. Draws within rows clip_top..clip_bottom-1;
+   returns the width. */
 static u32 draw_chars(u32 f, int x, int y, const u16 *text, u32 n, u32 color, int clip_top, int clip_bottom) {
     const u8 *font = fonts[f];
     u32 count = rd16(font+6), height = font[3], start = x;
-    const u8 *bitmaps = font+8+count*8;
+    u32 cr = color >> 11 & 31, cg = color >> 5 & 63, cb = color & 31;
+    const u8 *masks = font+8+count*8;
     for (u32 i = 0; i < n; i++) {
         const u8 *g = glyph(font, text[i]);
         if (!g) continue;
-        u32 width = g[3], row_bytes = (width+7)/8;
-        const u8 *bits = bitmaps+rd32(g+4);
+        u32 width = g[3];
+        const u8 *bits = masks+rd32(g+4);
         for (u32 row = 0; row < height; row++) {
             int py = y+(int)row;
-            if (py < clip_top || py >= clip_bottom) continue;
-            for (u32 col = 0; col < width; col++) {
+            if (py < clip_top || py >= clip_bottom || py >= H) continue;
+            u32 index = row*width;
+            for (u32 col = 0; col < width; col++, index++) {
+                u32 a = bits[index >> 1] >> (index & 1 ? 0 : 4) & 15;
                 int px = x+(int)col;
-                if (px >= 0 && px < W && (bits[row*row_bytes+col/8] & (0x80 >> (col%8))))
-                    screen[py*W+px] = (u16)color;
+                if (!a || px < 0 || px >= W) continue;
+                u16 *pixel = screen+py*W+px;
+                if (a == 15) { *pixel = (u16)color; continue; }
+                u32 bg = *pixel;
+                *pixel = (u16)(mix(cr, bg >> 11 & 31, a) << 11 | mix(cg, bg >> 5 & 63, a) << 5 | mix(cb, bg & 31, a));
             }
         }
         x += g[2];

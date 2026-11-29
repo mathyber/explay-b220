@@ -4,7 +4,7 @@ python -m tools.build_browser [--card IMG]
 Inputs (analysis/toolchains, not in git):
   bearssl-src/bearssl-0.6/ - BearSSL 0.6 from https://www.bearssl.org/bearssl-0.6.tar.gz
   cacert.pem               - Mozilla root certificates as published by curl (https://curl.se/ca/cacert.pem)
-Generates analysis/browser/browser_data.c (trust anchors and the JVM bitmap fonts), compiles
+Generates analysis/browser/browser_data.c (trust anchors and antialiased Nokia fonts), compiles
 apps/browser/browser.c with BearSSL and installs the program on the CUT card.
 """
 import argparse
@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from emulator.board import ROOT
-from .build_jvm import LIBRARY, build_library
+from .build_editor import BOLD, FONT, rasterise
 from .build_native_app import compile_native
 
 TOOLCHAINS = ROOT/'analysis/toolchains'
@@ -26,6 +26,8 @@ SOURCE = ROOT/'apps/browser/browser.c'
 FLAGS = ['-marm', '-O2', '-DBR_USE_URANDOM=0', '-DBR_USE_WIN32_RAND=0', '-DBR_USE_UNIX_TIME=0',
          '-DBR_USE_WIN32_TIME=0', '-DBR_LOMUL=0', '-DBR_RDRAND=0', '-DBR_AES_X86NI=0', '-DBR_SSE2=0',
          '-DBR_POWER8=0', '-DBR_INT128=0', '-DBR_UMUL128=0']
+# Nokia Standard Multiscript as in EDITOR.GO1: bars, body text, bold headings.
+FONTS = {'s': (11, FONT), 'm': (12, FONT), 'l': (14, BOLD)}
 CURVES = {'1.2.840.10045.3.1.7': 23, '1.3.132.0.34': 24, '1.3.132.0.35': 25}
 
 
@@ -114,9 +116,8 @@ def generate():
         entries.append(f'    {{ {{ (unsigned char *){name}_DN, sizeof {name}_DN }}, BR_X509_TA_CA, {pkey} }}')
     lines.append('const br_x509_trust_anchor browser_anchors[] = {\n' + ',\n'.join(entries) + '\n};')
     lines.append(f'const unsigned browser_anchor_count = {len(entries)};\n')
-    build_library()
-    for size in 'sml':
-        data = (LIBRARY/f'go1/font-{size}.bin').read_bytes()
+    for size, (pixels, path) in FONTS.items():
+        data = rasterise(pixels, path)
         lines.append(c_bytes(f'font_{size}_data', data).replace('static const', 'const', 1))
     OUTPUT.mkdir(parents=True, exist_ok=True)
     target = OUTPUT/'browser_data.c'

@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from emulator.firmware import ROOT
 
-SOURCES = (ROOT/'analysis/donor-fonts/k550/Sans-Serif_Europe_Reg.ttf', Path('C:/Windows/Fonts/tahoma.ttf'),
+SOURCES = (ROOT/'analysis/donor-fonts/font/NokiaStandardMultiscript.ttf', Path('C:/Windows/Fonts/tahoma.ttf'),
            Path('C:/Windows/Fonts/arial.ttf'))
 SIZES = {'s': 12, 'm': 14, 'l': 16}
 CHARACTERS = ([*range(0x20, 0x7f), *range(0xa0, 0x100), *range(0x401, 0x460), 0x2013, 0x2014, 0x2018, 0x2019,
@@ -27,20 +27,24 @@ def font_source():
 
 
 def rasterise(path, pixels):
+    """1-bit glyphs: the antialiased rendering thresholded at half coverage, which
+    keeps Nokia's stems solid (hinted monochrome comes out thin and broken).
+    Line metrics come from the glyphs themselves: the Nokia TTF declares a line
+    almost twice as tall as its characters."""
     font = ImageFont.truetype(str(path), pixels)
-    ascent, descent = font.getmetrics()
-    height = ascent+descent
+    bounds = {c: font.getbbox(chr(c), anchor='ls') for c in CHARACTERS}
+    ascent = -min(b[1] for b in bounds.values())
+    height = ascent+max(b[3] for b in bounds.values())
     entries, bitmaps = [], bytearray()
     for code in CHARACTERS:
         ch = chr(code)
         if code != 0x20 and font.getmask(ch).getbbox() is None:
             continue
+        left = min(0, bounds[code][0])  # J and similar reach left of the pen: shift them in
         advance = max(1, round(font.getlength(ch)))
-        box = font.getbbox(ch)
-        width = max(advance, box[2]) if box else advance
-        width = min(width, 32)
+        width = min(max(advance, bounds[code][2])-left, 32)
         image = Image.new('L', (width, height), 0)
-        ImageDraw.Draw(image).text((0, 0), ch, font=font, fill=255)
+        ImageDraw.Draw(image).text((-left, ascent), ch, font=font, fill=255, anchor='ls')
         row_bytes = (width+7)//8
         data = bytearray(row_bytes*height)
         for y in range(height):

@@ -132,7 +132,7 @@ class BrowserHostTests(unittest.TestCase):
         self.assertIn('{1:old}', page)
         self.assertIn('{2:x} safe', page)
         self.assertIn('{3: } extra', page)
-        self.assertIn('{4:x} small', page)
+        self.assertRegex(page, r'\{4:x\}\s+small')  # may wrap: depends on the font's widths
         self.assertIn('{6:English}', page)
         self.assertIn('{7:first line}', page)
         self.assertIn('[8][Find]', page)
