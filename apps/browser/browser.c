@@ -1631,6 +1631,7 @@ static u32 sig_count, sig_next, sig_hits, sig_verified, sig_seeded, sig_p384;  /
    sorted: a CA's own signature is the same for all its sites, so even the first
    visit skips it (an ECDSA P-384 verify is about 12 s on the phone). */
 extern const unsigned char browser_seed_sigs[][16];
+extern const br_ec_impl browser_ec;  /* p384.c */
 extern const unsigned browser_seed_count;
 
 static int seeded(const u8 *key) {
@@ -2272,8 +2273,11 @@ u32 go1_main(const Go1Api *program_api, u32 message, u32 parameter) {
             BR_TLS_RSA_WITH_AES_256_CBC_SHA,
         };
         br_ssl_engine_set_suites(&sc.eng, suites, sizeof(suites)/sizeof(suites[0]));
-        /* Certificate signatures: remembered once verified (see cached_ecdsa). */
-        br_x509_minimal_set_ecdsa(&xc, br_ssl_engine_get_ec(&sc.eng), cached_ecdsa);
+        /* Elliptic curves: BearSSL's, with a faster P-384 (p384.c) for the
+           certificate and ServerKeyExchange signatures. Certificate signatures
+           are also remembered once verified (see cached_ecdsa). */
+        br_ssl_engine_set_ec(&sc.eng, &browser_ec);
+        br_x509_minimal_set_ecdsa(&xc, &browser_ec, cached_ecdsa);
         sigs_load();
         seed_load();
         seed_store();

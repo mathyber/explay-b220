@@ -47,11 +47,13 @@ void __aeabi_memclr4(void *d, size_t n) { memset(d, 0, n); }
 void __aeabi_memclr8(void *d, size_t n) { memset(d, 0, n); }
 
 static const Go1Api *api;
-#define STEPS 11
+extern const br_ec_impl browser_ec;  /* apps/browser/p384.c: the browser's P-384 */
+#define STEPS 12
 static const char *names[STEPS] = {
     "ECDSA P-256 verify", "ECDSA P-384 verify", "RSA-2048 verify", "RSA-4096 verify",
     "X25519 multiply", "P-256 multiply", "P-384 multiply",
-    "SHA-256 16 KB", "AES-128-CTR 16 KB", "GHASH 16 KB", "ChaCha20+Poly 16 KB"
+    "SHA-256 16 KB", "AES-128-CTR 16 KB", "GHASH 16 KB", "ChaCha20+Poly 16 KB",
+    "P-384 verify (browser)"
 };
 static u32 results[STEPS], step, running;
 static u8 data[16384];
@@ -66,9 +68,10 @@ static u32 run_step(u32 i) {
     for (u32 k = 0; k < sizeof(sig); k++) sig[k] = (u8)(k*29+3);
     sig[0] = sig[32] = sig[48] = 0x3f;  /* r and s below the curve order */
     u32 start = api->ms(), r = 0;
-    if (i == 0 || i == 1) {
+    if (i == 0 || i == 1 || i == 11) {
         int curve = i == 0 ? BR_EC_secp256r1 : BR_EC_secp384r1;
         size_t half = i == 0 ? 32 : 48;
+        if (i == 11) ec = &browser_ec;
         br_ec_public_key pk;
         pk.curve = curve;
         pk.q = (unsigned char *)ec->generator(curve, &glen);

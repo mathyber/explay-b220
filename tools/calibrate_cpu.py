@@ -44,7 +44,7 @@ PHONE = {
 }
 BENCH_TESTS = ['int', 'copy', 'heap', 'fstr', 'fstrf', 'fcopy', 'fsmall']
 TLS_STEPS = ['p256_verify', 'p384_verify', 'rsa2048_verify', 'rsa4096_verify', 'x25519', 'p256_mul',
-             'p384_mul', 'sha256_16k', 'aes_ctr_16k', 'ghash_16k', 'chacha_poly_16k']
+             'p384_mul', 'sha256_16k', 'aes_ctr_16k', 'ghash_16k', 'chacha_poly_16k', 'p384_verify_browser']
 
 BASE, STUB, STACK, RET = 0x04100000, 0x04f00000, 0x04e00000, 0x04f10000
 MS = 15  # index of api->ms in Go1Api

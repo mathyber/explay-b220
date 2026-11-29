@@ -133,7 +133,8 @@ def build():
     if not CERTIFICATES.exists():
         raise ValueError(f'Root certificates are missing: download https://curl.se/ca/cacert.pem to {CERTIFICATES}')
     data, anchors = generate()
-    libraries = sorted(str(p) for p in (BEARSSL/'src').rglob('*.c'))
+    # p384.c with BearSSL: ARM state for UMULL.
+    libraries = sorted(str(p) for p in (BEARSSL/'src').rglob('*.c')) + [str(ROOT/'apps/browser/p384.c')]
     includes = [ROOT/'apps/browser/libc', BEARSSL/'inc', BEARSSL/'src']
     program = compile_native(SOURCE, sources=[data], includes=includes, libraries=libraries, library_flags=FLAGS)
     (OUTPUT/'BROWSER.GO1').write_bytes(program)
@@ -149,7 +150,7 @@ def build_host():
     import subprocess
     from .setup_arm_toolchain import EXECUTABLE as ZIG
     data, _ = generate()
-    libraries = sorted(str(p) for p in (BEARSSL/'src').rglob('*.c'))
+    libraries = sorted(str(p) for p in (BEARSSL/'src').rglob('*.c')) + [str(ROOT/'apps/browser/p384.c')]
     environment = os.environ.copy()
     environment['ZIG_GLOBAL_CACHE_DIR'] = str(ROOT/'analysis/toolchains/cache')
     environment['ZIG_LOCAL_CACHE_DIR'] = str(ROOT/'analysis/toolchains/local-cache')
