@@ -266,6 +266,33 @@ class NativeVmTests(unittest.TestCase):
         self.assertEqual(calls['stopped'],[7])
         self.assertEqual(calls['repaints'],[2])
 
+    def test_snake_full_screen_movement_pause_wall_restart_and_exit(self):
+        event,calls=self.fixture(compile_native(ROOT/'apps/card_snake.c'))
+        event(0xf021);event(0xfa1b)
+        def pixel(x,y):
+            return int.from_bytes(self.last_uc.mem_read(0x04280200+(y*176+x)*2,2),'big')
+        def tick():
+            event(0xf020,param=0x40000100)
+        self.assertEqual(calls['flushes'][-1],(0,(175<<16)|219))
+        self.assertEqual(pixel(175,217),0x9dc7)
+        self.assertEqual(pixel(80,106),0)
+        event(0xfa03)  # opposite direction is ignored
+        tick()
+        self.assertEqual(pixel(88,106),0)
+        self.assertEqual(pixel(56,106),0x9dc7)
+        event(0xfa1b)  # pause: timer events do not move the snake
+        before=bytes(self.last_uc.mem_read(0x04280200,176*220*2))
+        tick()
+        self.assertEqual(bytes(self.last_uc.mem_read(0x04280200,176*220*2)),before)
+        self.assertIn('PAUSE',calls['texts'])
+        event(0xfa1b)
+        for _ in range(12): tick()
+        self.assertIn('GAME OVER',calls['texts'])
+        event(0xfa1b)
+        self.assertEqual(pixel(80,106),0)
+        self.assertEqual(pixel(88,106),0x9dc7)
+        self.assertEqual(event(0xfa17)['mode'],0)
+
     def test_native_program_gets_soft_keys_and_long_right_soft_returns(self):
         event,calls=self.fixture(compile_native(ROOT/'apps/card_native.c'))
         event(0xf021);event(0xfa1b)

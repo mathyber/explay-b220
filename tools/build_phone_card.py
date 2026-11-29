@@ -27,6 +27,7 @@ def build(out, jars=(), debug=False):
         'JAVA.GO1': build_vm(),
         'BROWSER.GO1': build_browser()[0],
         'BENCH.GO1': compile_native(ROOT/'apps/card_bench.c'),
+        'SNAKE.GO1': compile_native(ROOT/'apps/card_snake.c'),
     }
     if debug:
         files['JAVALOG.GO1'] = build_vm(defines=['JVM_PHONE_LOG'], title='Java журнал')
