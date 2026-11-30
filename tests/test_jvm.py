@@ -162,9 +162,11 @@ class JvmTests(unittest.TestCase):
                              capture_output=True, text=True, encoding='utf-8', timeout=60)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(len(run.stdout.splitlines()), 208)
-        # Checksums of the byte-alpha implementation (before images with only 0/255 got a bit per pixel).
+        # Checksums of the byte-alpha implementation (before images with only 0/255 got a bit per pixel),
+        # except "region 2" and "region 3": a region of a partly transparent image is now an exact copy
+        # (it used to blend partial alpha with black).
         self.assertEqual(hashlib.sha256(run.stdout.encode()).hexdigest(),
-                         '44918ea2f908fa1a2f4744e1263a1fb00cc362c13e4fe4ab02308f44e4a5aef3')
+                         '6f862551b641794ab13d8bd5d34e39467f4003c9bbc0beb1a4656df7daef751b')
 
     def test_png_decoding_of_every_type(self):
         """Palette 1-8 bit, grey 1-16 bit, grey+alpha, RGB, RGBA (8 and 16 bit), tRNS, filters, split IDAT."""
@@ -240,6 +242,198 @@ class JvmTests(unittest.TestCase):
         # Checksums of the byte-alpha decoder.
         self.assertEqual(hashlib.sha256(run.stdout.encode()).hexdigest(),
                          'c40b38fdca8dc6cf74b2b67dcead09ed3a6fc141de7e338085fbbb1fe1ae4693')
+
+    def test_interlaced_png_decodes_like_the_same_image_not_interlaced(self):
+        """Adam7 (Mad Rat's logo.png) for every color type and depth, with real filters per pass."""
+        import random, struct, zipfile, zlib
+        out = Path(self.folder.name)/'pnginterlace'
+        javac([ROOT/'jvm/iotests/PngTest.java'], out)
+        rnd = random.Random(11)
+        def chunk(t, data): return struct.pack('>I', len(data))+t+data+struct.pack('>I', zlib.crc32(t+data) & 0xffffffff)
+        def paeth(a, b, c):
+            p = a+b-c
+            pa, pb, pc = abs(p-a), abs(p-b), abs(p-c)
+            return a if pa <= pb and pa <= pc else b if pb <= pc else c
+        def filtered(rows, bpp):
+            data, above = b'', None
+            for row in rows:
+                kind, line = rnd.randrange(5), bytearray([0])
+                line[0] = kind
+                for i, x in enumerate(row):
+                    a = row[i-bpp] if i >= bpp else 0
+                    b = above[i] if above else 0
+                    c = above[i-bpp] if above and i >= bpp else 0
+                    line.append((x-(0, a, b, (a+b)//2, paeth(a, b, c))[kind]) & 255)
+                data += bytes(line)
+                above = row
+            return data
+        def encode(w, h, depth, color, pixels, plte, trns, interlace):
+            bits = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]*depth
+            bpp = max(1, bits//8)
+            def rows_of(xs, ys):
+                rows = []
+                for y in ys:
+                    value, count = 0, 0
+                    for x in xs:
+                        value, count = value << bits | pixels[y][x], count+bits
+                    value <<= (-count) % 8
+                    rows.append(value.to_bytes((count+7)//8, 'big'))
+                return rows
+            if interlace:
+                stream = b''
+                for x0, dx, y0, dy in ((0, 8, 0, 8), (4, 8, 0, 8), (0, 4, 4, 8), (2, 4, 0, 4), (0, 2, 2, 4), (1, 2, 0, 2), (0, 1, 1, 2)):
+                    xs, ys = range(x0, w, dx), range(y0, h, dy)
+                    if len(xs) and len(ys):
+                        stream += filtered(rows_of(xs, ys), bpp)
+            else:
+                stream = filtered(rows_of(range(w), range(h)), bpp)
+            png = b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, depth, color, 0, 0, interlace))
+            if plte: png += chunk(b'PLTE', plte)
+            if trns is not None: png += chunk(b'tRNS', trns)
+            z = zlib.compress(stream, 6)
+            for k in range(0, len(z), 700): png += chunk(b'IDAT', z[k:k+700])
+            return png+chunk(b'IEND', b'')
+        plain, interlaced = [], []
+        for color, depths in ((0, (1, 2, 4, 8, 16)), (2, (8, 16)), (3, (1, 2, 4, 8)), (4, (8, 16)), (6, (8, 16))):
+            for depth in depths:
+                for w, h in ((1, 1), (3, 2), (5, 9), (70, 30), (33, 17)):
+                    bits = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]*depth
+                    pixels = [[rnd.getrandbits(bits) for _ in range(w)] for _ in range(h)]
+                    plte = bytes(rnd.randrange(256) for _ in range(3*(1 << depth))) if color == 3 else None
+                    trns = bytes(rnd.choice([0, 255, 99]) for _ in range(1 << depth)) if color == 3 else None
+                    if color == 0: trns = struct.pack('>H', pixels[0][0])
+                    plain.append(encode(w, h, depth, color, pixels, plte, trns, 0))
+                    interlaced.append(encode(w, h, depth, color, pixels, plte, trns, 1))
+        outputs = []
+        for name, pngs in (('plain', plain), ('adam7', interlaced)):
+            jar = Path(self.folder.name)/f'{name}.jar'
+            with zipfile.ZipFile(jar, 'w') as z:
+                z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\nMain-Class: PngTest\n')
+                z.write(out/'PngTest.class', 'PngTest.class')
+                for i, data in enumerate(pngs): z.writestr(f'p{i}.png', data)
+            run = subprocess.run([str(HOST), '-heap', '3000', '-cp', str(LIBRARY), '-jar', str(jar)],
+                                 capture_output=True, text=True, encoding='utf-8', timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            outputs.append(run.stdout.splitlines())
+        self.assertEqual(len(outputs[0]), len(plain))
+        self.assertFalse([line for line in outputs[0] if 'error' in line])
+        self.assertEqual(outputs[0], outputs[1])
+
+    def test_palette_images_draw_like_rgba(self):
+        """Palette PNGs keep a byte per pixel: every transform, partial alpha and regions match RGBA."""
+        import io, random, zipfile
+        from PIL import Image
+        rnd = random.Random(21)
+        out = Path(self.folder.name)/'palettetest'
+        javac([ROOT/'jvm/iotests/PaletteTest.java'], out)
+        image = Image.new('P', (23, 19))
+        colors = [(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(40)]
+        image.putpalette([c for rgb in colors for c in rgb])
+        image.putdata([rnd.randrange(40) for _ in range(23*19)])
+        alpha = bytes([0, 255, 128, 40]+[255]*36)  # transparent, opaque and partial entries
+        indexed, rgba = io.BytesIO(), io.BytesIO()
+        image.save(indexed, 'PNG', transparency=alpha)
+        reference = Image.new('RGBA', image.size)
+        reference.putdata([colors[i]+(alpha[i],) for i in image.getdata()])
+        reference.save(rgba, 'PNG')
+        self.assertEqual(Image.open(io.BytesIO(indexed.getvalue())).mode, 'P')
+        jar = Path(self.folder.name)/'palette.jar'
+        with zipfile.ZipFile(jar, 'w') as z:
+            z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\nMain-Class: PaletteTest\n')
+            z.write(out/'PaletteTest.class', 'PaletteTest.class')
+            z.writestr('p0', indexed.getvalue())
+            z.writestr('p1', rgba.getvalue())
+        run = subprocess.run([str(HOST), '-heap', '2000', '-cp', str(LIBRARY), '-jar', str(jar)],
+                             capture_output=True, text=True, encoding='utf-8', timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = run.stdout.splitlines()
+        self.assertEqual(len(lines), 18, run.stdout)
+        self.assertEqual([line for line in lines[:-1] if not line.endswith('true')], [])
+        self.assertEqual(lines[-1], 'region size 5x9 false')
+
+    def decode_images(self, images, heap='3000'):
+        """Our decoder's pixels (RGB888 rows) of each image, via ImageDump on the host VM."""
+        import zipfile
+        out = Path(self.folder.name)/'imagedump'
+        if not (out/'ImageDump.class').exists():
+            javac([ROOT/'jvm/iotests/ImageDump.java'], out)
+        jar = Path(self.folder.name)/'images.jar'
+        with zipfile.ZipFile(jar, 'w') as z:
+            z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\nMain-Class: ImageDump\n')
+            z.write(out/'ImageDump.class', 'ImageDump.class')
+            for i, data in enumerate(images): z.writestr(f'p{i}', data)
+        run = subprocess.run([str(HOST), '-heap', heap, '-cp', str(LIBRARY), '-jar', str(jar)],
+                             capture_output=True, text=True, encoding='utf-8', timeout=300)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines, decoded = run.stdout.splitlines(), []
+        while lines:
+            head = lines.pop(0).split()
+            if head[1] == 'error':
+                decoded.append(None)
+                continue
+            w, h = int(head[1]), int(head[2])
+            decoded.append((w, h, [bytes.fromhex(lines.pop(0)) for _ in range(h)]))
+        return decoded
+
+    def test_jpeg_decodes_like_libjpeg(self):
+        """Baseline and progressive, 4:4:4/4:2:2/4:2:0, grey, odd sizes, restart markers (PES 2012, Opera Mini)."""
+        import io, random
+        from PIL import Image
+        rnd = random.Random(5)
+        def picture(w, h, mode):
+            image = Image.new('RGB', (w, h))
+            image.putdata([((x*255)//max(1, w-1), (y*255)//max(1, h-1), ((x+y)*4) & 255) for y in range(h) for x in range(w)])
+            for _ in range(6):  # sharp blocks too
+                x, y = rnd.randrange(w), rnd.randrange(h)
+                image.paste(tuple(rnd.randrange(256) for _ in range(3)), (x, y, min(w, x+rnd.randrange(1, 20)), min(h, y+rnd.randrange(1, 20))))
+            return image.convert(mode)
+        cases = []
+        for w, h in ((1, 1), (8, 8), (17, 9), (85, 252), (240, 320)):
+            for mode in ('RGB', 'L'):
+                for subsampling in ((0, 1, 2) if mode == 'RGB' else (0,)):
+                    for progressive in (False, True):
+                        options = dict(quality=rnd.choice([50, 75, 90, 100]), subsampling=subsampling, progressive=progressive)
+                        if rnd.random() < 0.4: options['optimize'] = True
+                        if w >= 17 and rnd.random() < 0.5: options['restart_marker_blocks'] = rnd.choice([1, 3, 7])
+                        buffer = io.BytesIO()
+                        picture(w, h, mode).save(buffer, 'JPEG', **options)
+                        cases.append((buffer.getvalue(), subsampling if mode == 'RGB' else 0, options))
+        decoded = self.decode_images([data for data, _, _ in cases])
+        for (data, subsampling, options), ours in zip(cases, decoded):
+            reference = Image.open(io.BytesIO(data)).convert('RGB')
+            self.assertIsNotNone(ours, options)
+            w, h, rows = ours
+            self.assertEqual((w, h), reference.size, options)
+            worst = total = 0
+            for y in range(h):
+                for x in range(w):
+                    r, g, b = reference.getpixel((x, y))
+                    o = rows[y][3*x:3*x+3]
+                    # RGB565 keeps 5/6/5 bits: compare in those units.
+                    d = max(abs((r >> 3)-(o[0] >> 3)), abs((g >> 2)-(o[1] >> 2)), abs((b >> 3)-(o[2] >> 3)))
+                    worst, total = max(worst, d), total+d
+            mean = total/(w*h)
+            # Full-resolution chroma and grey: the same as libjpeg up to rounding. Subsampled
+            # chroma: libjpeg upsamples smoothly, ours takes the nearest sample (a wrong MCU
+            # layout would be off by far more than this).
+            self.assertLessEqual(mean, 0.05 if subsampling == 0 else 3.0, options)
+            self.assertLessEqual(worst, 1 if subsampling == 0 else 24, options)
+
+    def test_corrupt_and_unsupported_jpeg_fail_cleanly(self):
+        import io
+        from PIL import Image
+        buffer = io.BytesIO()
+        Image.new('RGB', (40, 30), (200, 10, 10)).save(buffer, 'JPEG', quality=80)
+        good = buffer.getvalue()
+        cmyk = io.BytesIO()
+        Image.new('CMYK', (16, 16)).save(cmyk, 'JPEG')
+        images = [good[:len(good)//2], good[:-2], b'\xff\xd8\xff', good[:200]+bytes(300), cmyk.getvalue(), good]
+        decoded = self.decode_images(images)
+        self.assertEqual(len(decoded), len(images))
+        self.assertIsNone(decoded[2])
+        self.assertIsNone(decoded[4])
+        self.assertEqual(decoded[5][:2], (40, 30))
+        self.assertEqual(decoded[1][:2], (40, 30))  # no EOI: still decoded
 
     def make_jar(self, classes, path):
         """Classes deflated, small resources stored and deflated, a large one deflated (dynamic codes)."""

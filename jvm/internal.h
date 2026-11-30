@@ -196,7 +196,7 @@ struct Jvm {
     u32 event_head, event_tail;
     Thread *event_waiter;
     Class *image_class;
-    u32 image_pixels, image_alpha, image_width, image_height, image_alpha_bits;
+    u32 image_pixels, image_alpha, image_width, image_height, image_alpha_bits, image_indices, image_palette;
     /* jit.c: compiled methods and their memory */
     JitCode jit[JIT_METHODS];
     u32 jit_count, jit_total;

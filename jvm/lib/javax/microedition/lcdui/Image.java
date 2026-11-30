@@ -5,11 +5,17 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /* RGB565 pixels with optional alpha (fields used by go1.Draw): a byte per pixel,
-   or, in immutable images whose alpha is only 0 and 255, a bit per pixel. */
+   or, in immutable images whose alpha is only 0 and 255, a bit per pixel.
+   An immutable image from a palette PNG keeps a byte per pixel instead: indices
+   into palette (RGB565), and alpha then holds the alpha of each palette entry
+   (null: opaque). Games' sprites are almost all palette PNGs; this halves their
+   memory (FIFA 09: 1.17 MB of pixels). */
 public class Image {
     short[] pixels;
     byte[] alpha;
     boolean alphaBits;
+    byte[] indices;
+    short[] palette;
     int width;
     int height;
     private boolean mutable;
@@ -46,11 +52,40 @@ public class Image {
         Image img = new Image();
         img.width = transform >= 4 ? h : w;
         img.height = transform >= 4 ? w : h;
+        if (source.indices != null && !source.mutable) {
+            /* A region of a palette image stays a palette image (sprite sheets). */
+            img.palette = source.palette;
+            img.alpha = source.alpha;
+            img.indices = regionIndices(source, x, y, w, h, transform, img.width, img.height);
+            return img;
+        }
         img.pixels = new short[img.width * img.height];
         if (source.alpha != null) img.alpha = new byte[img.pixels.length];
         Draw.drawRegion(img, source, x, y, w, h, transform, 0, 0, 0, 0, img.width, img.height);
         Draw.packAlpha(img);
         return img;
+    }
+
+    /* The source index for each destination pixel, as Draw.drawRegion maps it. */
+    private static byte[] regionIndices(Image source, int x, int y, int w, int h, int transform, int dw, int dh) {
+        byte[] from = source.indices, to = new byte[dw * dh];
+        int stride = source.width, at = 0;
+        for (int dy = 0; dy < dh; dy++)
+            for (int dx = 0; dx < dw; dx++) {
+                int sx, sy;
+                switch (transform) {
+                case 2: sx = w - 1 - dx; sy = dy; break;
+                case 1: sx = dx; sy = h - 1 - dy; break;
+                case 3: sx = w - 1 - dx; sy = h - 1 - dy; break;
+                case 4: sx = dy; sy = dx; break;
+                case 5: sx = dy; sy = h - 1 - dx; break;
+                case 6: sx = w - 1 - dy; sy = dx; break;
+                case 7: sx = w - 1 - dy; sy = h - 1 - dx; break;
+                default: sx = dx; sy = dy; break;
+                }
+                to[at++] = from[(y + sy) * stride + x + sx];
+            }
+        return to;
     }
 
     public static Image createImage(String name) throws IOException {

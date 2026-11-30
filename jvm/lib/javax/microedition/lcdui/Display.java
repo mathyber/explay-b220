@@ -156,6 +156,13 @@ public class Display {
         }
     }
 
+    /* The launcher's thread runs startApp and then the event loop: it is the event
+       thread from the start, so serviceRepaints in startApp (PES 2012's showNotify)
+       paints at once instead of waiting for a loop that has not started. */
+    public void go1Attach() {
+        eventThread = Thread.currentThread();
+    }
+
     /* Event loop: keys, serial calls and coalesced repaints, until notifyDestroyed. */
     public void run() {
         eventThread = Thread.currentThread();

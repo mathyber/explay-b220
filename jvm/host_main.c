@@ -310,6 +310,8 @@ int main(int argc, char **argv) {
     int next_key = 0, profile = getenv("GO1JVM_PROFILE") != 0;
     extern int jvm_compact_stress;
     jvm_compact_stress = getenv("GO1JVM_COMPACT") != 0;  /* debug: compact after every collection */
+    extern int jvm_trace_throws;
+    jvm_trace_throws = getenv("GO1JVM_THROWS") != 0;  /* debug: log every thrown exception */
     uint32_t rate = getenv("GO1JVM_RATE") ? (uint32_t)atoi(getenv("GO1JVM_RATE")) : 0;
     uint64_t rate_done = 0;
     const char *shots = getenv("GO1JVM_SHOTS");

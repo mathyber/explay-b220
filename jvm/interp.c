@@ -168,11 +168,42 @@ static void report_uncaught(Thread *t, const char *trace, u32 trace_length) {
     if (trace_length) vm->host.write(vm->host.context, 2, trace, trace_length);
 }
 
+int jvm_trace_throws;  /* debug (host GO1JVM_THROWS): log every exception where it is thrown */
+
+static void trace_throw(Thread *t, int top_is_exact) {
+    Jvm *vm = thread_vm(t);
+    Object *e = t->exception;
+    char text[200];
+    u32 n = 0;
+    const char *prefix = "throw ";
+    while (*prefix) text[n++] = *prefix++;
+    for (u32 i = 0; i < utf8_length(e->cls->name) && n < 80; i++) text[n++] = utf8_bytes(e->cls->name)[i];
+    Object *message = (Object *)(uintptr_t)FIELDS(e)[(vm->throwable_message-sizeof(Object))/4];
+    if (message) { text[n++] = ':'; text[n++] = ' '; n += string_utf8(vm, message, text+n, 60); }
+    for (u32 k = 0; k < 3 && k < t->depth; k++) {
+        const Frame *f = &t->frames[t->depth-1-k];
+        const Method *m = f->method;
+        u32 offset = (u32)(f->pc-m->code)-(k == 0 && top_is_exact ? 0 : 1);
+        text[n++] = ' '; text[n++] = '@';
+        for (u32 i = 0; i < utf8_length(m->owner->name) && i < 30; i++) text[n++] = utf8_bytes(m->owner->name)[i];
+        text[n++] = '.';
+        for (u32 i = 0; i < utf8_length(m->name) && i < 24; i++) text[n++] = utf8_bytes(m->name)[i];
+        char digits[10];
+        u32 v = offset, d = 0;
+        do { digits[d++] = (char)('0'+v%10); v /= 10; } while (v);
+        text[n++] = ':';
+        while (d) text[n++] = digits[--d];
+    }
+    text[n++] = '\n';
+    vm->host.write(vm->host.context, 2, text, n);
+}
+
 /* Find a handler in the current frames; the top frame's pc is the throwing
    instruction, callers hold the address after their invoke instruction. */
 static int handle_exception(Thread *t, int top_is_exact) {
     Jvm *vm = thread_vm(t);
     Object *e = t->exception;
+    if (jvm_trace_throws) trace_throw(t, top_is_exact);
     char trace[256];  /* frames left without a handler, for the report */
     u32 traced = 0;
     while (t->depth) {

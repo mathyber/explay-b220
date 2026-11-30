@@ -2,6 +2,7 @@
    PNG decoding and the manifest launcher. */
 #include "internal.h"
 #include "jar.h"
+#include "jpeg.h"
 
 #define ARG_REF(i) ((Object *)(uintptr_t)args[i])
 #define I(i) ((i32)args[i])
@@ -58,8 +59,13 @@ static int launcher_halt(Thread *t, u32 *args, u32 *result) {
 /* ---------- surfaces ---------- */
 
 /* alpha: a byte per pixel, or with bits set a bit per pixel (0 or 255; only
-   immutable images, which are never drawn into). */
-typedef struct Surface { u16 *pixels; u8 *alpha; i32 width, height; int bits; } Surface;
+   immutable images, which are never drawn into). A palette image (immutable,
+   only ever a source) has index instead of pixels: a byte per pixel into
+   palette, and palette_alpha per entry (null: opaque); pixels and alpha are 0. */
+typedef struct Surface {
+    u16 *pixels; u8 *alpha; i32 width, height; int bits;
+    const u8 *index; const u16 *palette; const u8 *palette_alpha;
+} Surface;
 
 static inline u32 alpha_at(const Surface *s, u32 i) {
     return s->bits ? (u32)((s->alpha[i >> 3] >> (i & 7)) & 1)*255 : s->alpha[i];
@@ -73,8 +79,10 @@ static int image_fields(Jvm *vm) {
     Field *p = find_field_c(c, "pixels", "[S"), *a = find_field_c(c, "alpha", "[B");
     Field *w = find_field_c(c, "width", "I"), *h = find_field_c(c, "height", "I");
     Field *bits = find_field_c(c, "alphaBits", "Z");
-    if (!p || !a || !w || !h || !bits) { vm_fail(vm, "Image fields missing", 0); return 0; }
+    Field *indices = find_field_c(c, "indices", "[B"), *palette = find_field_c(c, "palette", "[S");
+    if (!p || !a || !w || !h || !bits || !indices || !palette) { vm_fail(vm, "Image fields missing", 0); return 0; }
     vm->image_pixels = p->offset; vm->image_alpha = a->offset; vm->image_alpha_bits = bits->offset;
+    vm->image_indices = indices->offset; vm->image_palette = palette->offset;
     vm->image_width = w->offset; vm->image_height = h->offset;
     vm->image_class = c;
     return 1;
@@ -89,6 +97,7 @@ static int surface(Thread *t, Object *target, Surface *s) {
         s->pixels = vm->host.screen(vm->host.context);
         s->alpha = 0;
         s->bits = 0;
+        s->index = 0; s->palette = 0; s->palette_alpha = 0;
         s->width = JVM_SCREEN_WIDTH;
         s->height = JVM_SCREEN_HEIGHT;
         return s->pixels != 0;
@@ -97,6 +106,21 @@ static int surface(Thread *t, Object *target, Surface *s) {
     Array *p = (Array *)(uintptr_t)FIELD(target, vm->image_pixels), *a = (Array *)(uintptr_t)FIELD(target, vm->image_alpha);
     s->width = (i32)FIELD(target, vm->image_width);
     s->height = (i32)FIELD(target, vm->image_height);
+    s->index = 0; s->palette = 0; s->palette_alpha = 0;
+    Array *index = (Array *)(uintptr_t)FIELD(target, vm->image_indices);
+    if (index) {
+        Array *palette = (Array *)(uintptr_t)FIELD(target, vm->image_palette);
+        /* Every index must name an entry: palettes always have 256 entries. */
+        if (!palette || palette->length < 256 || (a && a->length < 256) || index->length < (u32)(s->width*s->height)) {
+            throw_new(t, "java/lang/IllegalStateException", "bad image");
+            return 0;
+        }
+        s->pixels = 0; s->alpha = 0; s->bits = 0;
+        s->index = ARRAY_DATA(index);
+        s->palette = (const u16 *)ARRAY_DATA(palette);
+        s->palette_alpha = a ? ARRAY_DATA(a) : 0;
+        return 1;
+    }
     if (!p || p->length < (u32)(s->width*s->height)) { throw_new(t, "java/lang/IllegalStateException", "bad image"); return 0; }
     s->pixels = (u16 *)ARRAY_DATA(p);
     s->alpha = a ? ARRAY_DATA(a) : 0;
@@ -264,6 +288,7 @@ static int draw_region(Thread *t, u32 *args, u32 *result) {
     if (!surface(t, ARG_REF(0), &d)) return 1;
     if (!ARG_REF(1)) { throw_new(t, "java/lang/NullPointerException", 0); return 1; }
     if (!surface(t, ARG_REF(1), &src)) return 1;
+    if (!d.pixels) { throw_new(t, "java/lang/IllegalStateException", 0); return 1; }
     i32 sx0 = I(2), sy0 = I(3), w = I(4), h = I(5), transform = I(6), x = I(7), y = I(8);
     if (sx0 < 0 || sy0 < 0 || w < 0 || h < 0 || sx0+w > src.width || sy0+h > src.height) {
         throw_new(t, "java/lang/IllegalArgumentException", "region outside image");
@@ -290,6 +315,23 @@ static int draw_region(Thread *t, u32 *args, u32 *result) {
         u8 *to_alpha = d.alpha && !d.bits ? &d.alpha[(y+dy)*d.width+x+dx0] : 0;
         const u16 *from = src.pixels;
         i32 at = row;
+        if (src.index) {
+            const u8 *index = src.index, *pa = src.palette_alpha;
+            const u16 *palette = src.palette;
+            if (!pa) {
+                for (i32 i = 0; i < n; i++, at += step) to[i] = palette[index[at]];
+                if (to_alpha) jvm_memset(to_alpha, 255, (u32)n);
+                continue;
+            }
+            for (i32 i = 0; i < n; i++, at += step) {
+                u32 k = index[at], a = pa[k];
+                if (!a) continue;
+                if (to_alpha && !to_alpha[i]) { to[i] = palette[k]; to_alpha[i] = (u8)a; continue; }  /* onto nothing: a copy */
+                to[i] = a >= 255 ? palette[k] : blend(to[i], palette[k], a);
+                if (to_alpha && a > to_alpha[i]) to_alpha[i] = (u8)a;
+            }
+            continue;
+        }
         if (!src.alpha) {
             if (step == 1) copy16(to, from+at, n);
             else for (i32 i = 0; i < n; i++, at += step) to[i] = from[at];
@@ -329,6 +371,9 @@ static int draw_region(Thread *t, u32 *args, u32 *result) {
         for (i32 i = 0; i < n; i++, at += step) {
             u32 a = alpha[at];
             if (!a) continue;
+            /* A transparent target pixel (createImage of a region with alpha)
+               takes the source as it is: MIDP copies the region exactly. */
+            if (to_alpha && !to_alpha[i]) { to[i] = from[at]; to_alpha[i] = (u8)a; continue; }
             to[i] = a >= 255 ? from[at] : blend(to[i], from[at], a);
             if (to_alpha && a > to_alpha[i]) to_alpha[i] = (u8)a;
         }
@@ -390,6 +435,11 @@ static int draw_get_rgb(Thread *t, u32 *args, u32 *result) {
     for (i32 dy = 0; dy < h; dy++)
         for (i32 dx = 0; dx < w; dx++) {
             u32 at = (u32)((y+dy)*s.width+x+dx);
+            if (s.index) {
+                u32 k = s.index[at];
+                data[offset+dy*scan+dx] = (s.palette_alpha ? (u32)s.palette_alpha[k] : 255) << 24 | rgb888(s.palette[k]);
+                continue;
+            }
             u32 a = s.alpha ? alpha_at(&s, at) : 255;
             data[offset+dy*scan+dx] = a << 24 | rgb888(s.pixels[at]);
         }
@@ -495,7 +545,7 @@ static int draw_flush(Thread *t, u32 *args, u32 *result) {
    drawing reads the same values). For immutable images only. */
 static void pack_alpha(Jvm *vm, Object *image) {
     Array *a = (Array *)(uintptr_t)FIELD(image, vm->image_alpha);
-    if (!a || FIELD(image, vm->image_alpha_bits)) return;
+    if (!a || FIELD(image, vm->image_alpha_bits) || FIELD(image, vm->image_indices)) return;  /* palette alpha stays */
     u32 n = a->length;
     const u8 *v = ARRAY_DATA(a);
     for (u32 i = 0; i < n; i++) if (v[i] && v[i] != 255) return;
@@ -566,7 +616,9 @@ static int png_parse(const u8 *p, u32 size, Png *png) {
         else if (!jvm_memcmp(type, "IEND", 4)) break;
         at += 12+length;
     }
-    if (!png->width || !png->height || png->width > 2048 || png->height > 2048 || png->interlace || !png->idat) return 0;
+    /* A side up to 16384 (PES 2012: a 20x3740 sprite strip), at most 4M pixels; memory decides the rest. */
+    if (!png->width || !png->height || png->width > 16384 || png->height > 16384 ||
+        png->width*png->height > (4u << 20) || png->interlace > 1 || !png->idat) return 0;
     u8 c = png->color, d = png->depth;
     int ok = (c == 0 && (d == 1 || d == 2 || d == 4 || d == 8 || d == 16)) || (c == 3 && d <= 8 && png->palette) ||
              ((c == 2 || c == 4 || c == 6) && (d == 8 || d == 16));
@@ -609,11 +661,12 @@ static void png_unfilter(u8 *row, const u8 *above, u32 row_bytes, u32 bpp) {
     }
 }
 
-/* One unfiltered row to RGB565 pixels and, when out_alpha is set, 8-bit alpha. */
-static void png_row(const Png *ppng, const u8 *row, u32 y, u16 *out, u8 *alpha_row) {
+/* count pixels of one unfiltered row to RGB565 at out[0], out[gap], ... and,
+   when alpha_row is set, 8-bit alpha at the same positions. */
+static void png_pixels(const Png *ppng, const u8 *row, u32 count, u16 *out, u8 *alpha_row, u32 gap) {
     const Png png = *ppng;
     u32 channels = png_channels(png.color), step = png.depth == 16 ? 2 : 1;
-    for (u32 x = 0; x < png.width; x++) {
+    for (u32 x = 0; x < count; x++) {
         u32 r, g, b, a = 255;
         if (png.depth < 8) {
             u32 bitpos = x*png.depth, shift = 8-png.depth-bitpos%8;
@@ -648,12 +701,21 @@ static void png_row(const Png *ppng, const u8 *row, u32 y, u16 *out, u8 *alpha_r
             default: r = px[0]; g = px[step]; b = px[2*step]; a = px[3*step]; break;
             }
         }
-        out[y*png.width+x] = rgb565(r << 16 | g << 8 | b);
-        if (alpha_row) alpha_row[x] = (u8)a;
+        out[x*gap] = rgb565(r << 16 | g << 8 | b);
+        if (alpha_row) alpha_row[x*gap] = (u8)a;
     }
 }
 
-static u32 png_row_bytes(const Png *png) { return (png->width*png_channels(png->color)*png->depth+7)/8; }
+/* One unfiltered row to RGB565 pixels and, when alpha_row is set, 8-bit alpha. */
+static void png_row(const Png *png, const u8 *row, u32 y, u16 *out, u8 *alpha_row) {
+    png_pixels(png, row, png->width, out+y*png->width, alpha_row, 1);
+}
+
+/* Adam7 interlacing: start and step of x and y for each of the 7 passes. */
+static const u8 adam7[7][4] = {{0, 8, 0, 8}, {4, 8, 0, 8}, {0, 4, 4, 8}, {2, 4, 0, 4}, {0, 2, 2, 4}, {1, 2, 0, 2}, {0, 1, 1, 2}};
+
+static u32 png_bytes(const Png *png, u32 width) { return (width*png_channels(png->color)*png->depth+7)/8; }
+static u32 png_row_bytes(const Png *png) { return png_bytes(png, png->width); }
 static u32 png_bpp(const Png *png) { u32 bits = png_channels(png->color)*png->depth; return bits >= 8 ? bits/8 : 1; }
 
 /* Whole image at once: raw holds every row (small images: list icons). */
@@ -673,7 +735,7 @@ static int png_decode_core(const u8 *p, u32 size, const Png *png, u8 *packed, u8
 
 int jvm_png_info(const uint8_t *data, uint32_t size, JvmPngInfo *info) {
     Png png;
-    if (!png_parse(data, size, &png)) return 0;
+    if (!png_parse(data, size, &png) || png.interlace) return 0;  /* list icons: no Adam7 */
     u32 bits = png_channels(png.color)*png.depth;
     info->width = png.width; info->height = png.height;
     info->packed_size = png.idat;
@@ -684,10 +746,136 @@ int jvm_png_info(const uint8_t *data, uint32_t size, JvmPngInfo *info) {
 
 int jvm_png_decode(const uint8_t *data, uint32_t size, uint8_t *packed, uint8_t *raw, uint16_t *pixels, uint8_t *alpha) {
     Png png;
-    return png_parse(data, size, &png) && png_decode_core(data, size, &png, packed, raw, pixels, alpha);
+    return png_parse(data, size, &png) && !png.interlace && png_decode_core(data, size, &png, packed, raw, pixels, alpha);
 }
 
-/* Draw.decodePng(byte[] data, int offset, int length, Image into) -> success */
+/* JPEG into an Image: the decoder state and, for progressive or multi-scan
+   images, every coefficient are temporary byte arrays. */
+static int decode_jpeg(Thread *t, const u8 *data, u32 size, Object *image, u32 *result) {
+    Jvm *vm = thread_vm(t);
+    Class *bytes = primitive_array(vm, 'B'), *shorts = primitive_array(vm, 'S');
+    Array *state = new_array(vm, bytes, jpeg_state_size()+8);
+    if (!state) { throw_new(t, "java/lang/OutOfMemoryError", 0); return 1; }
+    push_root(vm, (Object *)state);
+    JpegInfo info;
+    #define ALIGNED(a) ((u8 *)(((uintptr_t)ARRAY_DATA(a)+7) & ~(uintptr_t)7))
+    if (!jpeg_info(data, size, ALIGNED(state), &info)) { pop_roots(vm, 1); return 0; }
+    Array *pixels = new_array(vm, shorts, info.width*info.height);
+    if (pixels) push_root(vm, (Object *)pixels);
+    Array *coefficients = pixels && info.coefficient_size ? new_array(vm, bytes, info.coefficient_size+8) : 0;
+    if (coefficients) push_root(vm, (Object *)coefficients);
+    u32 roots = 1+(pixels != 0)+(coefficients != 0);
+    if (!pixels || (info.coefficient_size && !coefficients)) { pop_roots(vm, roots); throw_new(t, "java/lang/OutOfMemoryError", 0); return 1; }
+    /* Rooted arrays and the arguments stay in place during compaction. */
+    int ok = jpeg_decode(data, size, ALIGNED(state), coefficients ? ALIGNED(coefficients) : 0, (u16 *)ARRAY_DATA(pixels));
+    #undef ALIGNED
+    pop_roots(vm, roots);
+    if (!ok) return 0;
+    FIELD(image, vm->image_pixels) = (u32)(uintptr_t)pixels;
+    FIELD(image, vm->image_alpha) = 0;
+    FIELD(image, vm->image_alpha_bits) = 0;
+    FIELD(image, vm->image_width) = info.width;
+    FIELD(image, vm->image_height) = info.height;
+    result[0] = 1;
+    return 0;
+}
+
+/* count palette indices of one unfiltered row to out[0], out[gap], ... */
+static void png_indices(const Png *png, const u8 *row, u32 count, u8 *out, u32 gap) {
+    if (png->depth == 8) {
+        for (u32 x = 0; x < count; x++) out[x*gap] = row[x];
+        return;
+    }
+    u32 depth = png->depth, mask = (1u << depth)-1;
+    for (u32 x = 0; x < count; x++) {
+        u32 bit = x*depth;
+        out[x*gap] = (u8)((row[bit/8] >> (8-depth-bit%8)) & mask);
+    }
+}
+
+/* A palette PNG as a palette image: a byte per pixel, a 256-entry RGB565
+   palette and, when tRNS makes an entry other than opaque, alpha per entry.
+   Entries past PLTE look as png_row draws such indices. */
+static int decode_png_indexed(Thread *t, const u8 *data, u32 size, const Png *png, Object *image, u32 *result) {
+    Jvm *vm = thread_vm(t);
+    Class *bytes = primitive_array(vm, 'B'), *shorts = primitive_array(vm, 'S');
+    u32 n = png->width*png->height, row_bytes = png_row_bytes(png);
+    int transparent = 0;
+    if (png->trns)
+        for (u32 k = 0; k < png->trns_length && k < 256; k++) if (png->trns[k] != 255) transparent = 1;
+    Array *indices = new_array(vm, bytes, n);
+    if (indices) push_root(vm, (Object *)indices);
+    Array *palette = indices ? new_array(vm, shorts, 256) : 0;
+    if (palette) push_root(vm, (Object *)palette);
+    Array *alpha = palette && transparent ? new_array(vm, bytes, 256) : 0;
+    if (alpha) push_root(vm, (Object *)alpha);
+    Array *packed = palette && (alpha || !transparent) ? new_array(vm, bytes, png->idat) : 0;
+    if (packed) push_root(vm, (Object *)packed);
+    Array *state = packed ? new_array(vm, bytes, sizeof(JarStream)+2*(row_bytes+1)+8) : 0;
+    if (state) push_root(vm, (Object *)state);
+    u32 roots = (indices != 0)+(palette != 0)+(alpha != 0)+(packed != 0)+(state != 0);
+    if (!state) { pop_roots(vm, roots); throw_new(t, "java/lang/OutOfMemoryError", 0); return 1; }
+    u16 *colors = (u16 *)ARRAY_DATA(palette);
+    u8 *alphas = alpha ? ARRAY_DATA(alpha) : 0;
+    for (u32 k = 0; k < 256; k++) {
+        u32 entry = k < png->palette_entries ? k : png->depth < 8 ? 0 : 256;
+        u32 rgb = entry < 256 ? (u32)png->palette[entry*3] << 16 | (u32)png->palette[entry*3+1] << 8 | png->palette[entry*3+2] : 0;
+        u32 at = entry < 256 ? entry : k;
+        colors[k] = rgb565(rgb);
+        if (alphas) alphas[k] = png->trns && at < png->trns_length ? png->trns[at] : 255;
+    }
+    u8 *work = (u8 *)(((uintptr_t)ARRAY_DATA(state)+7) & ~(uintptr_t)7);
+    JarStream *stream = (JarStream *)work;
+    u8 *rows = work+sizeof(JarStream), *out = ARRAY_DATA(indices);
+    u32 idat = png_idat(data, size, ARRAY_DATA(packed));
+    int ok = idat > 6;
+    u32 total = 0;
+    for (u32 pass = png->interlace ? 0 : 7; pass < 8; pass++) {
+        u32 pw = png->width, ph = png->height;
+        if (pass < 7) {
+            const u8 *a7 = adam7[pass];
+            pw = png->width > a7[0] ? (png->width-a7[0]+a7[1]-1)/a7[1] : 0;
+            ph = png->height > a7[2] ? (png->height-a7[2]+a7[3]-1)/a7[3] : 0;
+        }
+        if (pw && ph) total += ph*(png_bytes(png, pw)+1);
+        if (pass == 6) break;
+    }
+    if (ok) jar_stream_memory(stream, ARRAY_DATA(packed)+2, idat-6, total);
+    for (u32 pass = png->interlace ? 0 : 7; ok && pass < 8; pass++) {
+        u32 x0 = 0, dx = 1, y0 = 0, dy = 1, pw = png->width, ph = png->height;
+        if (pass < 7) {
+            const u8 *a7 = adam7[pass];
+            x0 = a7[0]; dx = a7[1]; y0 = a7[2]; dy = a7[3];
+            pw = png->width > x0 ? (png->width-x0+dx-1)/dx : 0;
+            ph = png->height > y0 ? (png->height-y0+dy-1)/dy : 0;
+        }
+        if (pw && ph) {
+            u32 pass_bytes = png_bytes(png, pw);
+            u8 *line = rows+1, *previous = 0;
+            for (u32 py = 0; py < ph; py++) {
+                if (jar_stream_read(stream, line-1, pass_bytes+1) != (int)(pass_bytes+1)) { ok = 0; break; }
+                png_unfilter(line, previous, pass_bytes, 1);
+                png_indices(png, line, pw, out+(y0+py*dy)*png->width+x0, dx);
+                previous = line;
+                line = line == rows+1 ? rows+row_bytes+2 : rows+1;
+            }
+        }
+        if (pass == 6) break;
+    }
+    pop_roots(vm, roots);
+    if (!ok) return 0;
+    FIELD(image, vm->image_pixels) = 0;
+    FIELD(image, vm->image_indices) = (u32)(uintptr_t)indices;
+    FIELD(image, vm->image_palette) = (u32)(uintptr_t)palette;
+    FIELD(image, vm->image_alpha) = (u32)(uintptr_t)alpha;
+    FIELD(image, vm->image_alpha_bits) = 0;
+    FIELD(image, vm->image_width) = png->width;
+    FIELD(image, vm->image_height) = png->height;
+    result[0] = 1;
+    return 0;
+}
+
+/* Draw.decodePng(byte[] data, int offset, int length, Image into) -> success (PNG or JPEG) */
 static int draw_decode_png(Thread *t, u32 *args, u32 *result) {
     Jvm *vm = thread_vm(t);
     Array *source = (Array *)ARG_REF(0);
@@ -697,7 +885,10 @@ static int draw_decode_png(Thread *t, u32 *args, u32 *result) {
     if (!image_fields(vm)) return 1;
     Png png;
     result[0] = 0;
+    const u8 *start = ARRAY_DATA(source)+I(1);
+    if (I(2) >= 3 && start[0] == 0xff && start[1] == 0xd8 && start[2] == 0xff) return decode_jpeg(t, start, (u32)I(2), image, result);
     if (!png_parse(ARRAY_DATA(source)+I(1), (u32)I(2), &png)) return 0;
+    if (png.color == 3) return decode_png_indexed(t, start, (u32)I(2), &png, image, result);
     int has_alpha = png.color == 4 || png.color == 6 || png.trns;
     Class *bytes = primitive_array(vm, 'B'), *shorts = primitive_array(vm, 'S');
     u32 n = png.width*png.height, row_bytes = png_row_bytes(&png), bpp = png_bpp(&png);
@@ -726,9 +917,43 @@ static int draw_decode_png(Thread *t, u32 *args, u32 *result) {
     Array *alpha_bytes = 0;
     u32 idat = png_idat(data, (u32)I(2), ARRAY_DATA(packed));
     int ok = idat > 6;
-    if (ok) jar_stream_memory(stream, ARRAY_DATA(packed)+2, idat-6, png.height*(row_bytes+1));
+    if (png.interlace) {
+        /* Adam7: seven reduced images, one after another in the stream. Alpha
+           goes straight to a byte per pixel (pixels of a row arrive in passes). */
+        u32 total = 0;
+        for (u32 pass = 0; pass < 7; pass++) {
+            const u8 *a7 = adam7[pass];
+            u32 pw = png.width > a7[0] ? (png.width-a7[0]+a7[1]-1)/a7[1] : 0;
+            u32 ph = png.height > a7[2] ? (png.height-a7[2]+a7[3]-1)/a7[3] : 0;
+            if (pw && ph) total += ph*(png_bytes(&png, pw)+1);
+        }
+        if (has_alpha) {
+            alpha_bytes = new_array(vm, bytes, n);
+            if (!alpha_bytes) { pop_roots(vm, roots); throw_new(t, "java/lang/OutOfMemoryError", 0); return 1; }
+            push_root(vm, (Object *)alpha_bytes);
+            roots++;
+            alpha = ARRAY_DATA(alpha_bytes);
+        }
+        if (ok) jar_stream_memory(stream, ARRAY_DATA(packed)+2, idat-6, total);
+        for (u32 pass = 0; ok && pass < 7; pass++) {
+            const u8 *a7 = adam7[pass];
+            u32 pw = png.width > a7[0] ? (png.width-a7[0]+a7[1]-1)/a7[1] : 0;
+            u32 ph = png.height > a7[2] ? (png.height-a7[2]+a7[3]-1)/a7[3] : 0;
+            if (!pw || !ph) continue;
+            u32 pass_bytes = png_bytes(&png, pw);
+            u8 *line = rows+1, *previous = 0;
+            for (u32 py = 0; py < ph; py++) {
+                if (jar_stream_read(stream, line-1, pass_bytes+1) != (int)(pass_bytes+1)) { ok = 0; break; }
+                png_unfilter(line, previous, pass_bytes, bpp);
+                u32 at = (a7[2]+py*a7[3])*png.width+a7[0];
+                png_pixels(&png, line, pw, out+at, alpha ? alpha+at : 0, a7[1]);
+                previous = line;
+                line = line == rows+1 ? rows+row_bytes+2 : rows+1;
+            }
+        }
+    } else if (ok) jar_stream_memory(stream, ARRAY_DATA(packed)+2, idat-6, png.height*(row_bytes+1));
     u8 *row = rows+1, *above = 0;
-    for (u32 y = 0; ok && y < png.height; y++) {
+    for (u32 y = 0; ok && !png.interlace && y < png.height; y++) {
         if (jar_stream_read(stream, row-1, row_bytes+1) != (int)(row_bytes+1)) { ok = 0; break; }
         png_unfilter(row, above, row_bytes, bpp);
         png_row(&png, row, y, out, has_alpha ? alpha_row : 0);

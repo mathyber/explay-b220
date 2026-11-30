@@ -75,6 +75,7 @@ public final class Launcher {
         String className = entry.substring(entry.lastIndexOf(',') + 1).trim();
         midlet = (MIDlet) Class.forName(className).newInstance();
         Display display = Display.getDisplay(midlet);
+        display.go1Attach();
         midlet.go1Start();
         display.run();
         try {
