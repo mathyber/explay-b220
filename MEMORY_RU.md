@@ -130,7 +130,7 @@ App Heap — общая куча штатных «тяжёлых» прилож�
 
 | Тип | Формат |
 |---|---|
-| `0x1` | `MB`: big-endian BMP, RGB565 RLE (см. [зелёную тему](GREEN_THEME_RU.md)) |
+| `0x1` | `MB`: big-endian BMP, RGB565 RLE (разбор — `bitmap_resources` в [tools/image_codec.py](tools/image_codec.py)) |
 | `0x20a` | `SJPG`: `"SJPG"`, `u16` высота, `u16` ширина, `u16 3`, `u16 4`, затем baseline JPEG-скан 4:2:2 без заголовков |
 | `0x20d` | обычный JFIF |
 | `0x108` | `SGIF` + GIF89a |

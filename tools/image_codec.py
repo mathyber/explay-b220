@@ -261,3 +261,41 @@ ENCODERS = {'0x1': encode_mb, '0x30c': encode_abmp}
 def encode(picture, kind):
     """Bytes of picture in the firmware format of record type kind ('0x1' or '0x30c')."""
     return ENCODERS[kind](picture)
+
+
+# Moved from the removed green theme experiment (tools/build_green_theme.py, 2026-11-30).
+def bitmap_resources(image):
+    """Read the firmware's 16-bit BE BMP/RLE variant, including row bounds.
+
+    Its native decoder at ARM 0x527728 uses two-byte (repeat,literal) packets,
+    literal RGB565 words followed by one repeat color, and 00 00 ends a row.
+    Return actual pixel-word positions; headers and packet counts are excluded.
+    """
+    position=0
+    while True:
+        start=image.find(b'MB',position)
+        if start<0:return
+        position=start+2
+        if start+66>len(image):continue
+        size,reserved,offset,dib,width,height=struct.unpack_from('>6I',image,start+2)
+        planes,bpp,compression=struct.unpack_from('>HHI',image,start+26)
+        if not (dib==40 and planes==1 and bpp==16 and compression==0x1003 and offset==66 and
+                reserved==0 and 0<width<=2048 and 0<height<=2048 and 66<size<=0x40000 and start+size<=len(image)):
+            continue
+        if struct.unpack_from('>3I',image,start+54)!=(0xf800,0x07e0,0x001f):continue
+        cursor=start+offset;end=start+size;pixels=[]
+        for y in range(height):
+            x=0
+            while True:
+                if cursor+2>end:raise ValueError(f'RLE packet exceeds resource at {start:#x}')
+                repeat,literal=image[cursor:cursor+2];cursor+=2
+                if not repeat and not literal:break
+                if x+repeat+literal>width:raise ValueError(f'RLE row exceeds width at {start:#x}')
+                words=literal+bool(repeat)
+                if cursor+words*2>end:raise ValueError(f'RLE pixels exceed resource at {start:#x}')
+                pixels.extend(range(cursor,cursor+words*2,2))
+                cursor+=words*2;x+=repeat+literal
+            if x!=width:raise ValueError(f'Incomplete RLE row {y} at {start:#x}')
+        if cursor!=end:raise ValueError(f'Unexpected RLE tail at {start:#x}')
+        yield dict(start=start,size=size,width=width,height=height,pixels=pixels)
+

@@ -1,6 +1,6 @@
 """Antialiased (4bpp) copies of the four native B220 bitmap font sets.
 
-The K550 font patch (tools.build_font_patch) rasterizes a TTF into the 1bpp
+The font patch (tools.build_font_patch) rasterizes a TTF into the 1bpp
 slots. Here the same TTF is rendered with grey levels at the same place in the
 same cell: one alpha nibble per pixel, high nibble first, pixels continue across
 rows like the 1bpp bits. A glyph's alpha slot is four times its 1bpp slot, so
@@ -17,7 +17,7 @@ from PIL import Image, ImageFont
 from emulator.firmware import ROOT
 from .build_font_patch import BASELINE_SHIFTS, SETS, baseline_row, glyph, layout, mask, pack, raster, sha
 
-FONT = ROOT/'analysis/donor-fonts/k550/Sans-Serif_Europe_Reg.ttf'
+FONT = ROOT/'analysis/donor-fonts/font/NokiaStandardMultiscript.ttf'   # the CUT font; others are detected
 HEIGHTS = {16: 0x5b8716, 14: 0x5b871e}   # MOVS r0,#height of the large and small sets
 SCALE = 8      # supersampling of the outline
 GAIN = 1.35    # thin stems of a 10-12 px font come out pale in a box filter

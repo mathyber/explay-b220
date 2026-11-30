@@ -13,7 +13,7 @@ from tools.build_cut import (BLACK_ID, BLACK_SIZE, BOOT_END, BOOT_HEADER, BOOT_S
                              SOCIAL_SHORTCUT, SOCIAL_TEXT, OTHERS, TOOLS, WALLPAPER_IDS, WORLD_MAP, WORLD_TIME_TEXT,
                              GAMES_TEXT, SD_APPS_MENU_ID, build, text_slot, SHORTCUT_LIST_LOOP, SHORTCUT_LIST_END,
                              SHORTCUT_LIST_GET, SHORTCUT_LIST_SET, LIST_APPEND, LIST_POSITION)
-from tools.build_green_theme import bitmap_resources
+from tools.image_codec import bitmap_resources
 from tools.map_resources import WALLPAPERS, WALLPAPER_KEPT
 
 
