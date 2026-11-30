@@ -9,13 +9,20 @@ import java.io.InputStream;
    An immutable image from a palette PNG keeps a byte per pixel instead: indices
    into palette (RGB565), and alpha then holds the alpha of each palette entry
    (null: opaque). Games' sprites are almost all palette PNGs; this halves their
-   memory (FIFA 09: 1.17 MB of pixels). */
+   memory (FIFA 09: 1.17 MB of pixels).
+   Drawing a palette pixel costs several times a copied RGB565 one, so while the
+   heap has room a palette image also gets pixels (RGB565) and, if transparent,
+   mask (a bit per pixel) when it is drawn, and is drawn from those (midp.c,
+   draw_region). The collector drops them again (pixels, mask = null) before it
+   would report OutOfMemoryError (heap.c). Palettes with partial alpha are always
+   drawn from the indices; for a palette image alphaBits marks that. */
 public class Image {
     short[] pixels;
     byte[] alpha;
     boolean alphaBits;
     byte[] indices;
     short[] palette;
+    byte[] mask;
     int width;
     int height;
     private boolean mutable;

@@ -71,6 +71,7 @@ static inline u32 alpha_at(const Surface *s, u32 i) {
     return s->bits ? (u32)((s->alpha[i >> 3] >> (i & 7)) & 1)*255 : s->alpha[i];
 }
 typedef struct Clip { i32 x0, y0, x1, y1; } Clip;  /* x1, y1 exclusive */
+static void copy_palette_image(Jvm *vm, Object *image);
 
 static int image_fields(Jvm *vm) {
     if (vm->image_class) return 1;
@@ -80,9 +81,10 @@ static int image_fields(Jvm *vm) {
     Field *w = find_field_c(c, "width", "I"), *h = find_field_c(c, "height", "I");
     Field *bits = find_field_c(c, "alphaBits", "Z");
     Field *indices = find_field_c(c, "indices", "[B"), *palette = find_field_c(c, "palette", "[S");
-    if (!p || !a || !w || !h || !bits || !indices || !palette) { vm_fail(vm, "Image fields missing", 0); return 0; }
+    Field *mask = find_field_c(c, "mask", "[B");
+    if (!p || !a || !w || !h || !bits || !indices || !palette || !mask) { vm_fail(vm, "Image fields missing", 0); return 0; }
     vm->image_pixels = p->offset; vm->image_alpha = a->offset; vm->image_alpha_bits = bits->offset;
-    vm->image_indices = indices->offset; vm->image_palette = palette->offset;
+    vm->image_indices = indices->offset; vm->image_palette = palette->offset; vm->image_mask = mask->offset;
     vm->image_width = w->offset; vm->image_height = h->offset;
     vm->image_class = c;
     return 1;
@@ -108,6 +110,16 @@ static int surface(Thread *t, Object *target, Surface *s) {
     s->height = (i32)FIELD(target, vm->image_height);
     s->index = 0; s->palette = 0; s->palette_alpha = 0;
     Array *index = (Array *)(uintptr_t)FIELD(target, vm->image_indices);
+    if (index && p) {
+        /* A palette image with its RGB565 copy: drawn like an RGB565 image. */
+        Array *mask = (Array *)(uintptr_t)FIELD(target, vm->image_mask);
+        u32 n = (u32)(s->width*s->height);
+        if (p->length < n || (mask && mask->length < (n+7)/8)) { throw_new(t, "java/lang/IllegalStateException", "bad image"); return 0; }
+        s->pixels = (u16 *)ARRAY_DATA(p);
+        s->alpha = mask ? ARRAY_DATA(mask) : 0;
+        s->bits = mask != 0;
+        return 1;
+    }
     if (index) {
         Array *palette = (Array *)(uintptr_t)FIELD(target, vm->image_palette);
         /* Every index must name an entry: palettes always have 256 entries. */
@@ -285,6 +297,7 @@ static void transform_point(i32 transform, i32 dx, i32 dy, i32 w, i32 h, i32 *sx
 static int draw_region(Thread *t, u32 *args, u32 *result) {
     (void)result;
     Surface d, src;
+    copy_palette_image(thread_vm(t), ARG_REF(1));  /* may allocate: before the surfaces */
     if (!surface(t, ARG_REF(0), &d)) return 1;
     if (!ARG_REF(1)) { throw_new(t, "java/lang/NullPointerException", 0); return 1; }
     if (!surface(t, ARG_REF(1), &src)) return 1;
@@ -557,6 +570,46 @@ static void pack_alpha(Jvm *vm, Object *image) {
     for (u32 i = 0; i < n; i++) if (v[i]) b[i >> 3] |= (u8)(1u << (i & 7));
     FIELD(image, vm->image_alpha) = (u32)(uintptr_t)bits;
     FIELD(image, vm->image_alpha_bits) = 1;
+}
+
+/* Before a palette image is drawn: its RGB565 copy and bit mask (see
+   Image.java), when the heap keeps an eighth of itself (at least 64 KB) free
+   afterwards. Allocates, so it runs before any pointer into the heap is taken;
+   the image is an argument of the native and stays in place. A palette with
+   partial alpha is marked once (alphaBits) and keeps being drawn from indices. */
+static void copy_palette_image(Jvm *vm, Object *image) {
+    if (!image || !image_fields(vm) || !FIELD(image, vm->image_indices) || FIELD(image, vm->image_pixels) ||
+        FIELD(image, vm->image_alpha_bits)) return;
+    Array *alpha = (Array *)(uintptr_t)FIELD(image, vm->image_alpha);
+    if (alpha)
+        for (u32 k = 0; k < 256; k++)
+            if (ARRAY_DATA(alpha)[k] && ARRAY_DATA(alpha)[k] != 255) { FIELD(image, vm->image_alpha_bits) = 1; return; }
+    u32 n = FIELD(image, vm->image_width)*FIELD(image, vm->image_height);
+    u32 total = (u32)(vm->heap_end-vm->heap), free = total-vm->used, need = 2*n+(alpha ? (n+7)/8 : 0)+64;
+    u32 keep = total/8 > 64*1024 ? total/8 : 64*1024;
+    if (free < need || free-need < keep) return;
+    Array *pixels = new_array(vm, primitive_array(vm, 'S'), n);
+    if (!pixels) return;
+    Array *mask = 0;
+    if (alpha) {
+        push_root(vm, (Object *)pixels);
+        mask = new_array(vm, primitive_array(vm, 'B'), (n+7)/8);
+        pop_roots(vm, 1);
+        if (!mask) return;
+    }
+    /* The image is an argument and the arrays are new: re-read the fields after allocating. */
+    const u8 *index = ARRAY_DATA((Array *)(uintptr_t)FIELD(image, vm->image_indices));
+    const u16 *palette = (const u16 *)ARRAY_DATA((Array *)(uintptr_t)FIELD(image, vm->image_palette));
+    alpha = (Array *)(uintptr_t)FIELD(image, vm->image_alpha);
+    u16 *out = (u16 *)ARRAY_DATA(pixels);
+    for (u32 i = 0; i < n; i++) out[i] = palette[index[i]];
+    if (mask) {
+        const u8 *pa = ARRAY_DATA(alpha);
+        u8 *bits = ARRAY_DATA(mask);
+        for (u32 i = 0; i < n; i++) if (pa[index[i]]) bits[i >> 3] |= (u8)(1u << (i & 7));
+    }
+    FIELD(image, vm->image_pixels) = (u32)(uintptr_t)pixels;
+    FIELD(image, vm->image_mask) = (u32)(uintptr_t)mask;
 }
 
 /* Draw.fromRGB(int[] rgb, short[] pixels, byte[] alpha, n) */

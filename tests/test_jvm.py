@@ -320,34 +320,36 @@ class JvmTests(unittest.TestCase):
         self.assertEqual(outputs[0], outputs[1])
 
     def test_palette_images_draw_like_rgba(self):
-        """Palette PNGs keep a byte per pixel: every transform, partial alpha and regions match RGBA."""
+        """Palette PNGs keep a byte per pixel and get an RGB565 copy while memory allows: opaque,
+        0/255 and partial alpha, every transform and regions match RGBA, also after the copy is dropped."""
         import io, random, zipfile
         from PIL import Image
         rnd = random.Random(21)
         out = Path(self.folder.name)/'palettetest'
         javac([ROOT/'jvm/iotests/PaletteTest.java'], out)
-        image = Image.new('P', (23, 19))
-        colors = [(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(40)]
-        image.putpalette([c for rgb in colors for c in rgb])
-        image.putdata([rnd.randrange(40) for _ in range(23*19)])
-        alpha = bytes([0, 255, 128, 40]+[255]*36)  # transparent, opaque and partial entries
-        indexed, rgba = io.BytesIO(), io.BytesIO()
-        image.save(indexed, 'PNG', transparency=alpha)
-        reference = Image.new('RGBA', image.size)
-        reference.putdata([colors[i]+(alpha[i],) for i in image.getdata()])
-        reference.save(rgba, 'PNG')
-        self.assertEqual(Image.open(io.BytesIO(indexed.getvalue())).mode, 'P')
         jar = Path(self.folder.name)/'palette.jar'
         with zipfile.ZipFile(jar, 'w') as z:
             z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\nMain-Class: PaletteTest\n')
             z.write(out/'PaletteTest.class', 'PaletteTest.class')
-            z.writestr('p0', indexed.getvalue())
-            z.writestr('p1', rgba.getvalue())
-        run = subprocess.run([str(HOST), '-heap', '2000', '-cp', str(LIBRARY), '-jar', str(jar)],
-                             capture_output=True, text=True, encoding='utf-8', timeout=120)
+            # Opaque palette, transparency of only 0/255, partial alpha (drawn from the indices).
+            for pair, alpha in enumerate((None, bytes([0, 255, 0]+[255]*37), bytes([0, 255, 128, 40]+[255]*36))):
+                image = Image.new('P', (23, 19))
+                colors = [(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(40)]
+                image.putpalette([c for rgb in colors for c in rgb])
+                image.putdata([rnd.randrange(40) for _ in range(23*19)])
+                indexed, rgba = io.BytesIO(), io.BytesIO()
+                image.save(indexed, 'PNG', **({'transparency': alpha} if alpha else {}))
+                reference = Image.new('RGBA', image.size)
+                reference.putdata([colors[i]+(alpha[i] if alpha else 255,) for i in image.getdata()])
+                reference.save(rgba, 'PNG')
+                self.assertEqual(Image.open(io.BytesIO(indexed.getvalue())).mode, 'P')
+                z.writestr(f'p{2*pair}', indexed.getvalue())
+                z.writestr(f'p{2*pair+1}', rgba.getvalue())
+        run = subprocess.run([str(HOST), '-heap', '1500', '-cp', str(LIBRARY), '-jar', str(jar)],
+                             capture_output=True, text=True, encoding='utf-8', timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr)
         lines = run.stdout.splitlines()
-        self.assertEqual(len(lines), 18, run.stdout)
+        self.assertEqual(len(lines), 3*3*17+1, run.stdout)
         self.assertEqual([line for line in lines[:-1] if not line.endswith('true')], [])
         self.assertEqual(lines[-1], 'region size 5x9 false')
 

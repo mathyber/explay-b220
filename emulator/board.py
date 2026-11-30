@@ -8,6 +8,7 @@ import collections
 import ctypes
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 
@@ -200,6 +201,11 @@ class Board:
             self.cost_per_ms = self.instructions_per_ms*4
             self.cpi = 4
         self.slice_seed = 1
+        # B220_PROFILE=file.json: guest time per PC (cycles of the sampled slices),
+        # written every few thousand slices. Diagnostics only.
+        self.profile_path = os.environ.get('B220_PROFILE') if self.sliced else None
+        self.profile_samples = collections.Counter() if self.profile_path else None
+        self.profile_slices = 0
         self.slice_instructions = max(100,int(self.instructions_per_ms*float(cpu.get('slice_ms',0.5)))) if cpu else 0
         self.time_remainder = 0
         self.slice_credit = self.slice_clock_reads = 0
@@ -808,6 +814,20 @@ class Board:
         self.block_serial += total//self.cost_per_ms
         self.time_remainder = total%self.cost_per_ms
 
+    def _profile(self,pc,cost):
+        self.profile_samples[pc] += cost
+        self.profile_slices += 1
+        if self.profile_slices % 4000 == 0:
+            data = dict(cycles_per_ms=self.cost_per_ms//4,guest_ms=self.block_serial/128,
+                        lcd_frames=self.full_lcd_frames,
+                        quarter_cycles={hex(k):v for k,v in self.profile_samples.most_common(3000)})
+            temporary = self.profile_path+'.tmp'
+            with open(temporary,'w') as f:
+                json.dump(data,f)
+            os.replace(temporary,self.profile_path)
+            with open(self.profile_path+'.ram','wb') as f:  # to find where programs were loaded
+                f.write(bytes(self.uc.mem_read(0x04000000,0x400000)))
+
     def _instruction_cost(self,pc,thumb):
         """Quarter cycles of the instruction at pc (cached by its code bytes, which
         change in RAM). Sampled at the end of each slice: the slice stops before
@@ -976,6 +996,8 @@ class Board:
                 cost = self._instruction_cost(here,bool(uc.reg_read(UC_ARM_REG_CPSR)&0x20))
                 self.cpi = (self.cpi*7+cost+4)//8
                 self._advance(max(0,n-self.slice_credit),cost)
+                if self.profile_samples is not None:
+                    self._profile(here,max(0,n-self.slice_credit)*cost)
             if self.stop:
                 return
             here = uc.reg_read(UC_ARM_REG_PC)

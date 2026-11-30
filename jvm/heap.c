@@ -392,6 +392,23 @@ static int borrow_metadata(Jvm *vm, u32 need) {
     return 1;
 }
 
+/* Before OutOfMemoryError: palette images give up their RGB565 copies
+   (Image.java), which they make again when there is room. Returns how many. */
+static u32 drop_image_copies(Jvm *vm) {
+    if (!vm->image_class) return 0;
+    u32 dropped = 0;
+    for (u8 *p = vm->heap; p < vm->heap_end; p += SIZE((Object *)p)*GRANULE) {
+        Object *o = (Object *)p;
+        if (o->cls != vm->image_class) continue;
+        u32 *fields = (u32 *)o;
+        if (!fields[vm->image_indices/4] || !fields[vm->image_pixels/4]) continue;
+        fields[vm->image_pixels/4] = 0;
+        fields[vm->image_mask/4] = 0;
+        dropped++;
+    }
+    return dropped;
+}
+
 static Object *allocate_at(Jvm *vm, u32 bytes, int top) {
     u32 g = (bytes+GRANULE-1)/GRANULE;
     if (g < MIN_GRANULES) g = MIN_GRANULES;
@@ -408,6 +425,11 @@ static Object *allocate_at(Jvm *vm, u32 bytes, int top) {
         JLOG("compact", bytes);
         if (compact(vm)) o = take(vm, g, top);
         JLOG("compact done", o != 0);
+    }
+    if (!o && drop_image_copies(vm)) {
+        collect(vm);
+        o = take(vm, g, top);
+        if (!o && compact(vm)) o = take(vm, g, top);
     }
     return o;
 }

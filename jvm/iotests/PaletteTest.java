@@ -1,10 +1,14 @@
 import java.io.InputStream;
+import java.util.Vector;
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 
-/* /p0 is a palette PNG and /p1 the same picture as RGBA: drawing either one
-   with every transform (drawRegion, createImage of a region) over a pattern
-   must give the same pixels. Prints one line per check. */
+/* /p0, /p2, /p4 are palette PNGs and /p1, /p3, /p5 the same pictures as RGBA
+   (opaque palette, alpha 0/255 only, partial alpha). Drawing either image of
+   a pair with every transform (drawRegion, createImage of a region) over a
+   pattern must give the same pixels: from the indices, from the RGB565 copy a
+   palette image makes while there is memory, and after the collector dropped
+   that copy under memory pressure. Prints one line per check. */
 public class PaletteTest {
     static Image load(String name) throws Exception {
         InputStream in = PaletteTest.class.getResourceAsStream(name);
@@ -40,14 +44,28 @@ public class PaletteTest {
         return true;
     }
 
-    public static void main(String[] args) throws Exception {
-        Image palette = load("/p0"), rgba = load("/p1");
-        System.out.println("getRGB " + same(pixels(palette), pixels(rgba)));
+    static void compare(String pass, Image palette, Image rgba) {
+        System.out.println(pass + " getRGB " + same(pixels(palette), pixels(rgba)));
         for (int transform = 0; transform < 8; transform++) {
-            System.out.println("drawRegion " + transform + " " + same(drawn(palette, transform, false), drawn(rgba, transform, false)));
-            System.out.println("region " + transform + " " + same(drawn(palette, transform, true), drawn(rgba, transform, true)));
+            System.out.println(pass + " drawRegion " + transform + " " + same(drawn(palette, transform, false), drawn(rgba, transform, false)));
+            System.out.println(pass + " region " + transform + " " + same(drawn(palette, transform, true), drawn(rgba, transform, true)));
         }
-        Image part = Image.createImage(palette, 1, 1, 9, 5, 5);
+    }
+
+    public static void main(String[] args) throws Exception {
+        for (int pair = 0; pair < 3; pair++) {
+            Image palette = load("/p" + (2 * pair)), rgba = load("/p" + (2 * pair + 1));
+            compare(pair + " indices", palette, rgba);   /* first draws: copies made if they can be */
+            compare(pair + " copy", palette, rgba);
+            Vector filler = new Vector();
+            try {
+                while (true) filler.addElement(new byte[4096]);
+            } catch (OutOfMemoryError e) {
+                filler = null;
+            }
+            compare(pair + " dropped", palette, rgba);
+        }
+        Image part = Image.createImage(load("/p0"), 1, 1, 9, 5, 5);
         System.out.println("region size " + part.getWidth() + "x" + part.getHeight() + " " + part.isMutable());
     }
 }
