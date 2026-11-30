@@ -1,7 +1,8 @@
 """Rasterise a TrueType font into the GO1 JVM bitmap font format (MIDP Font sizes).
 
-Called by tools.build_jvm; writes go1/font-s.bin, font-m.bin and font-l.bin
-into the class library. Format (big-endian): "BF", version 1, height, ascent, 0,
+Writes go1/font-s.bin, font-m.bin and font-l.bin
+into a class library (the JVM itself moved to klavisch-java, which has a copy
+of this file as tools/fonts.py; here tools.build_editor uses CHARACTERS). Format (big-endian): "BF", version 1, height, ascent, 0,
 u16 glyph count, entries {u16 code, u8 advance, u8 width, u32 bitmap offset}
 sorted by code, then 1-bit bitmaps of height rows, most significant bit first.
 """

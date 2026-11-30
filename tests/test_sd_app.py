@@ -13,14 +13,12 @@ from tools.go1asm import assemble
 from tools.build_catch_game import compile_game
 from tools.build_sd_app import build
 from tools.build_native_app import compile_native
-from tools.build_jvm import JDK
 from tools.prove_sd_app import state,catalog_state
 from tools.setup_arm_toolchain import EXECUTABLE
 from tools.sd_image import Fat16,create_image
 from tools.install_sd_app import install
 
 
-JAVA_TOOLS=(JDK/'javac.exe').exists()
 
 
 class AssemblerTests(unittest.TestCase):
@@ -348,238 +346,9 @@ class NativeVmTests(unittest.TestCase):
         self.assertEqual((back['mode'],back['code']),(0,0))
         self.assertEqual(calls['repaints'],[2])
 
-    @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
-    def test_java_vm_runs_a_program_from_jars(self):
-        from tools.build_java_phone import build_app,build_vm,zip_directory
-        from tools.build_jvm import LIBRARY,build_library
-        build_library()
-        with TemporaryDirectory() as folder:
-            library=Path(folder)/'JAVALIB.JAR'
-            zip_directory(LIBRARY,library)
-            files={'E:\\JAVA.GO1':build_vm(),
-                   'E:\\JAVALIB.JAR':library.read_bytes(),
-                   'E:\\APP.JAR':build_app([ROOT/'apps/java/Hello.java'],'Hello')}
-        event,calls=self.fixture(b'',files=files,budget=400000000)
-        event(0xf021);loaded=event(0xfa1b)
-        self.assertEqual((loaded['mode'],loaded['status']),(2,0))
-        self.assertEqual(calls['timers'][0],(0x160002,1,0))  # one-shot; each tick arms the next
-        for _ in range(200):
-            event(0xf020,param=0x40000100)
-            if '[finished]' in calls['texts']:break
-        for line in ('B220 + GO1 JVM','fib(15) = 610','[n0, n1, n4, n9, n16]','thread sum 6','slept true','[finished]'):
-            self.assertIn(line,calls['texts'])
-        event(0xfa1b);event(0xf022)  # OK after the end exits; closing frees everything
-        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-        # Failed opens: the missing file and the Bluetooth settings (patches/bt_net.c).
-        self.assertEqual(calls['closed'],len([o for o in calls['opens'] if o[0] not in ('E:\\MISSING','E:\\APPS\\BTNET.CFG')]))
-
-    @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
-    def test_java_vm_lists_jars_and_returns_to_the_list(self):
-        from tools.build_java_phone import build_app,build_vm,zip_directory
-        from tools.build_jvm import LIBRARY,build_library
-        build_library()
-        hello=build_app([ROOT/'apps/java/Hello.java'],'Hello')
-        with TemporaryDirectory() as folder:
-            library=Path(folder)/'JAVALIB.JAR'
-            zip_directory(LIBRARY,library)
-            files={'E:\\JAVA.GO1':build_vm(),'E:\\JAVALIB.JAR':library.read_bytes(),
-                   'E:\\JAVA\\Zeta Hello.jar':hello,'E:\\JAVA\\NOTES.TXT':b'not a game',
-                   'E:\\JAVA\\Игра.JAR':hello,'E:\\APP.JAR':b'not used while JAVA has games'}
-        event,calls=self.fixture(b'',files=files,budget=400000000)
-        event(0xf021);event(0xfa1b)
-        # Sorted by name, ".jar" hidden, no other files; the search is closed.
-        self.assertEqual(calls['texts'][-3:],['Java','Zeta Hello','Игра'])
-        self.assertEqual(calls['find_closed'],[0x100,0x101])  # the list's search of the root, then the JARs
-        self.assertEqual(calls['timers'],[])
-        event(0xfa02);event(0xfb02)  # down: second game selected
-        self.assertEqual(calls['texts'][-3:],['Java','Zeta Hello','Игра'])
-        event(0xfa1b)
-        self.assertIn(('E:\\JAVA\\Игра.JAR',0x31),calls['opens'])
-        self.assertNotIn('E:\\APP.JAR',[name for name,_ in calls['opens']])
-        for _ in range(200):
-            event(0xf020,param=0x40000100)
-            if '[finished]' in calls['texts']:break
-        self.assertIn('fib(15) = 610',calls['texts'])
-        block=max(calls['allocation_sizes'])
-        event(0xfa1b)  # OK after the end: VM memory freed, list again
-        self.assertEqual(calls['texts'][-3:],['Java','Zeta Hello','Игра'])
-        self.assertIn(calls['allocated'][calls['allocation_sizes'].index(block)],calls['freed'])
-        # The VM ran on one-shot timers only; none is left running after the end.
-        self.assertTrue(calls['timers'] and all(not periodic for _,_,periodic in calls['timers']))
-        event(0xfa17)  # right soft key on the list: back to SD Apps
-        event(0xf022)
-        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-        self.assertEqual(calls['closed'],len([o for o in calls['opens'] if o[0] in files]))
-
-    def test_java_list_shows_midlet_names_and_icons(self):
-        import io,zipfile
-        from PIL import Image
-        from tools.build_java_phone import build_vm
-        def png(size,mode,color):
-            image=Image.new('RGBA',size,(0,0,0,0))
-            for x in range(1,size[0]-1):
-                for y in range(1,size[1]-1):image.putpixel((x,y),color)
-            if mode=='P':image=image.convert('P')
-            out=io.BytesIO();image.save(out,'PNG');return out.getvalue()
-        def jar(manifest,entries,method):
-            out=io.BytesIO()
-            with zipfile.ZipFile(out,'w',method) as archive:
-                archive.writestr('META-INF/MANIFEST.MF',manifest)
-                for name,data in entries.items():archive.writestr(name,data)
-            return out.getvalue()
-        red=png((28,28),'P',(255,0,0,255))   # MIDlet-Icon, stored, scaled down to 16x16
-        green=png((20,20),'RGBA',(0,255,0,255))   # icon field of MIDlet-1, deflated
-        files={'E:\\JAVA.GO1':build_vm(),
-               'E:\\JAVA\\a_long_file_name.jar':jar('Manifest-Version: 1.0\r\nMIDlet-Name: Игра\r\n'
-                                                    ' Тест\r\nMIDlet-Icon: /icon.png\r\nMIDlet-1: X, , Main\r\n',
-                                                    {'icon.png':red},zipfile.ZIP_STORED),
-               'E:\\JAVA\\b.jar':jar('MIDlet-1: Opera, /i.png, Main\r\nMIDlet-Name: Opera Mini\r\n',
-                                     {'i.png':green},zipfile.ZIP_DEFLATED),
-               'E:\\JAVA\\c.jar':jar('Main-Class: Hello\r\n',{},zipfile.ZIP_DEFLATED)}
-        event,calls=self.fixture(b'',files=files,budget=400000000)
-        event(0xf021);event(0xfa1b)
-        self.assertEqual(calls['texts'][-4:],['Java','ИграТест','Opera Mini','c'])
-        screen=lambda x,y:int.from_bytes(self.last_uc.mem_read(0x04280200+(y*176+x)*2,2),'big')
-        # Rows at y=28 and 50, icons at x=6, y+1: red scaled to the full 16x16, green 20x20 too.
-        self.assertEqual(screen(6+8,29+8),0xf800)
-        self.assertEqual(screen(6+8,51+8),0x07e0)
-        self.assertEqual(screen(6+8,73+8),0)      # no icon in the third row
-        event(0xfa17);event(0xf022)
-        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-
-    def test_java_vm_says_where_to_put_jars(self):
-        from tools.build_java_phone import build_vm
-        files={'E:\\JAVA.GO1':build_vm()}
-        event,calls=self.fixture(b'',files=files,budget=400000000)
-        event(0xf021);event(0xfa1b)
-        self.assertEqual(calls['texts'][-4:],['Java','No games','Put .jar files into','E:\\JAVA\\'])
-        self.assertEqual(calls['find_closed'],[0x100])  # only the list's search of the root
-
-    @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
-    def test_java_vm_runs_a_midlet_with_keys(self):
-        from tools.build_java_phone import build_app,build_vm,zip_directory
-        from tools.build_jvm import LIBRARY,build_library
-        build_library()
-        with TemporaryDirectory() as folder:
-            library=Path(folder)/'JAVALIB.JAR'
-            zip_directory(LIBRARY,library)
-            files={'E:\\JAVA.GO1':build_vm(),
-                   'E:\\JAVALIB.JAR':library.read_bytes(),
-                   'E:\\APP.JAR':build_app([ROOT/'apps/java/Bounce.java'],'Bounce',True)}
-        event,calls=self.fixture(b'',files=files,budget=2000000000)
-        event(0xf021);event(0xfa1b)
-        self.assertIn('Loading MIDlet...',calls['texts'])
-        for _ in range(120):
-            event(0xf020,param=0x40000100)
-            if len(calls['flushes'])>=3:break
-        self.assertGreaterEqual(len(calls['flushes']),3)
-        # Frame buffer: navy background and white title glyphs (GameCanvas, flushGraphics).
-        frame=struct.unpack('>%dH'%(176*220),bytes(self.last_uc.mem_read(0x04280200,176*220*2)))
-        self.assertEqual(frame[100*176+5],0x10c7)
-        self.assertGreater(sum(1 for p in frame[:176*16] if p==0xffff),30)
-        before=len(calls['flushes'])
-        event(0xfa04);event(0xfb04)  # right press and release go to the MIDlet
-        for _ in range(10):event(0xf020,param=0x40000100)
-        self.assertGreater(len(calls['flushes']),before)
-        event(0xfc17)  # long right soft key: back to the list, GO1_CLOSE frees the VM
-        event(0xf022)
-        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-
-    @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
-    def test_jit_output_matches_the_interpreter(self):
-        """Hot loops compiled to ARM (jvm/jit.c) print what the host interpreter prints,
-        exceptions thrown from compiled code included."""
-        from tools.build_java_phone import build_app,build_vm,zip_directory
-        from tools.build_jvm import LIBRARY,build_library,build_host
-        build_library();host=build_host();vm=build_vm()
-        # BlitTest: the blits on the big-endian phone (half-word joins depend on byte order).
-        for name in ('JitTest','JitTest2','JitTest3','JitTest4','BlitTest','CopyTest'):
-            with TemporaryDirectory() as folder:
-                library=Path(folder)/'JAVALIB.JAR'
-                zip_directory(LIBRARY,library)
-                app=build_app([ROOT/f'jvm/iotests/{name}.java'],name)
-                jar=Path(folder)/'APP.JAR';jar.write_bytes(app)
-                expected=subprocess.run([str(host),'-cp',str(LIBRARY),'-jar',str(jar)],capture_output=True,text=True,timeout=300).stdout
-                files={'E:\\JAVA.GO1':vm,'E:\\JAVALIB.JAR':library.read_bytes(),'E:\\APP.JAR':app}
-            event,calls=self.fixture(b'',files=files,budget=2000000000)
-            event(0xf021);event(0xfa1b)
-            for _ in range(600):
-                event(0xf020,param=0x40000100)
-                if '[finished]' in calls['texts']:break
-            self.assertIn('[finished]',calls['texts'],name)
-            # The console wraps lines at 28 characters.
-            for line in expected.splitlines():
-                for at in range(0,len(line),28):self.assertIn(line[at:at+28],calls['texts'],(name,line))
-
-    @unittest.skipUnless(JAVA_TOOLS,'Local JDK required')
-    def test_midlet_does_not_get_the_release_of_the_launching_key(self):
-        from tools.build_java_phone import build_app,build_vm,zip_directory
-        from tools.build_jvm import LIBRARY,build_library
-        build_library()
-        with TemporaryDirectory() as folder:
-            library=Path(folder)/'JAVALIB.JAR'
-            zip_directory(LIBRARY,library)
-            files={'E:\\JAVA.GO1':build_vm(),
-                   'E:\\JAVALIB.JAR':library.read_bytes(),
-                   'E:\\APP.JAR':build_app([ROOT/'jvm/iotests/KeyRelease.java'],'KeyRelease',True)}
-        event,calls=self.fixture(b'',files=files,budget=2000000000)
-        event(0xf021);event(0xfa1b)  # OK pressed in the loader: the MIDlet starts
-        for _ in range(120):
-            event(0xf020,param=0x40000100)
-            if calls['flushes']:break
-        self.assertTrue(calls['flushes'])
-        event(0xfb1b)  # its release: not the MIDlet's
-        for _ in range(20):event(0xf020,param=0x40000100)
-        console=lambda:''.join(dict.fromkeys(calls['texts']))  # wrapped lines, in order
-        self.assertNotIn('keyReleased',console())  # an uncaught Error would show its stack
-        event(0xfa04);event(0xfb04)  # right, pressed and released in the MIDlet
-        for _ in range(40):
-            event(0xf020,param=0x40000100)
-            if 'keyReleased' in console():break
-        self.assertIn('KeyRelease$1.keyReleased',console())
-
-    def red_key_run(self,main):
-        from tools.build_java_phone import build_app,build_vm,zip_directory
-        from tools.build_jvm import LIBRARY,build_library
-        build_library()
-        with TemporaryDirectory() as folder:
-            library=Path(folder)/'JAVALIB.JAR'
-            zip_directory(LIBRARY,library)
-            files={'E:\\JAVA.GO1':build_vm(),
-                   'E:\\JAVALIB.JAR':library.read_bytes(),
-                   'E:\\APP.JAR':build_app([ROOT/'jvm/iotests/RedKey.java',ROOT/'jvm/iotests/RedKeyStuck.java'],main,True)}
-        event,calls=self.fixture(b'',files=files,budget=2000000000)
-        event(0xf021);event(0xfa1b)
-        for _ in range(120):
-            event(0xf020,param=0x40000100)
-            if calls['flushes']:break
-        self.assertTrue(calls['flushes'])
-        event(0xfa18);event(0xfb18)  # red key
-        return event,calls
-
-    def test_red_key_calls_destroy_app_and_ends_the_midlet(self):
-        event,calls=self.red_key_run('RedKey')
-        for _ in range(20):
-            state=event(0xf020,param=0x40000100)
-            if state['mode']==0:break
-        # destroyApp(true) ran, then the VM ended although a MIDlet thread still lives.
-        self.assertIn((r'E:\DESTROY.TXT',b'bye'),calls.get('writes',[]))
-        self.assertEqual(state['mode'],0)
-        event(0xf022)
-        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-
-    def test_red_key_closes_a_midlet_whose_destroy_app_hangs(self):
-        event,calls=self.red_key_run('RedKeyStuck')
-        modes=[event(0xf020,param=0x40000100)['mode'] for _ in range(200)]  # 20 ms per tick
-        self.assertIn((r'E:\DESTROY.TXT',b'bye'),calls.get('writes',[]))
-        self.assertEqual(modes[:100].count(0),0)  # 2 s: still waiting for destroyApp
-        self.assertEqual(modes[-1],0)              # closed after the 3 s grace time
-        event(0xf022)
-        self.assertEqual(sorted(calls['freed']),sorted(calls['allocated']))
-
     def test_icon_is_listed_and_program_with_icon_runs(self):
         from tools.build_native_app import icon_bytes
-        icon=ROOT/'jvm/phone_main.png'
+        icon=ROOT/'apps/card_snake.png'
         program=compile_native(ROOT/'apps/card_native.c',icon=icon)
         event,calls=self.fixture(program)
         self.assertEqual(event(0xf021)['catalog_state']['names'],['DEMO.GO1','SECOND.GO1'])
@@ -804,7 +573,7 @@ class NativeVmTests(unittest.TestCase):
         self.assertEqual(log.count('callback'),1);self.assertNotIn('release',log)
 
     def test_title_replaces_the_file_name_in_the_list(self):
-        program=compile_native(ROOT/'apps/card_native.c',icon=ROOT/'jvm/phone_main.png',title='Тест: Ява')
+        program=compile_native(ROOT/'apps/card_native.c',icon=ROOT/'apps/card_snake.png',title='Тест: Ява')
         self.assertEqual(struct.unpack_from('>II',program,24)[1],struct.unpack_from('>I',program,24)[0]-2-9*2)
         event,calls=self.fixture(program)
         event(0xf021)

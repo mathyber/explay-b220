@@ -52,7 +52,7 @@ Java-машина `JAVA.GO1`. Он показывает HTML с простым C
   текст UCS-2 ([SD_APPS_RU.md](SD_APPS_RU.md)).
 * **Готовые части Java-машины:** декодер PNG, растровые шрифты с кириллицей,
   чтение JAR/inflate (понадобится и для `Content-Encoding: deflate/gzip`)
-  ([J2ME_RU.md](J2ME_RU.md)).
+  ([klavisch-java: J2ME_RU.md](https://github.com/mathyber/klavisch-java/blob/main/docs/J2ME_RU.md)).
 * **Сеть в эмуляторе:** прошивка сама проходит SIM, PDP, DNS и TCP через свой
   сокетный слой CMS (`cms.socket`, `cms.dns`, connect/send/recv/close). Режим
   `--internet` подключает настоящие DNS и TCP Windows; штатный браузер прошивки

@@ -9,7 +9,6 @@ MEMTEST.GO1 and FILES.GO1. Nothing is written to the emulator's card image.
 """
 import argparse
 import shutil
-import tempfile
 from pathlib import Path
 
 from emulator.firmware import ROOT
@@ -19,15 +18,15 @@ DEFAULT_OUT = ROOT/'analysis/phone-card'
 # The browser lives in its own repository (https://github.com/mathyber/klavisch-browser),
 # next to this one: its build/BROWSER.GO1 is copied when it exists.
 BROWSER = ROOT.parent/'klavisch-browser/build/BROWSER.GO1'
+# So does the Java machine (https://github.com/mathyber/klavisch-java):
+# python -m tools.build_java [--log] there makes these.
+JAVA = ROOT.parent/'klavisch-java/build'
 
 
 def build(out, jars=(), debug=False):
     from .build_editor import build as build_editor
-    from .build_java_phone import build_vm, zip_directory
-    from .build_jvm import LIBRARY, build_library
     out.mkdir(parents=True, exist_ok=True)
     files = {
-        'JAVA.GO1': build_vm(),
         'BENCH.GO1': compile_native(ROOT/'apps/card_bench.c'),
         'SNAKE.GO1': compile_native(ROOT/'apps/card_snake.c'),
         'EDITOR.GO1': build_editor(),
@@ -36,15 +35,15 @@ def build(out, jars=(), debug=False):
         files['BROWSER.GO1'] = BROWSER.read_bytes()
     else:
         print(f'No {BROWSER}: build it in klavisch-browser (python -m tools.build_browser)')
+    java = ['JAVA.GO1', 'JAVALIB.JAR', *(['JAVALOG.GO1'] if debug else [])]
+    for name in java:
+        if (JAVA/name).exists():
+            files[name] = (JAVA/name).read_bytes()
+        else:
+            print(f'No {JAVA/name}: build it in klavisch-java (python -m tools.build_java{" --log" if name == "JAVALOG.GO1" else ""})')
     if debug:
-        files['JAVALOG.GO1'] = build_vm(defines=['JVM_PHONE_LOG'], title='Java журнал')
         files['MEMTEST.GO1'] = compile_native(ROOT/'apps/card_memtest.c')
         files['FILES.GO1'] = compile_native(ROOT/'apps/card_files.c')
-    build_library()
-    with tempfile.TemporaryDirectory() as folder:
-        library = Path(folder)/'JAVALIB.JAR'
-        zip_directory(LIBRARY, library)
-        files['JAVALIB.JAR'] = library.read_bytes()
     # Programs go to APPS\ (the firmware lists every *.GO1 there and in the root by
     # itself); their data (JAVALIB.JAR, JAVA\, *.TXT) stays in the root. Leftovers of
     # the former layout are removed: a root copy of a program would be listed twice.

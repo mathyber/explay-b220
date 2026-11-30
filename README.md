@@ -19,7 +19,7 @@ PS (код и ресурсы), размер и раскладка те же. Ч�
 **Проверено на телефоне** (2026-11-14): BROWSER.GO1 открывает страницы (и HTTPS),
 Opera Mini 4.2/4.4 работает (медленно, GPRS), «Газила» играется с малым числом
 кадров, Age of Empires III до игры не доходит. У телефона ядро ARMv4T — об этом
-и о найденных ошибках в [J2ME_RU.md](J2ME_RU.md#на-настоящем-телефоне-2026-11-14).
+и о найденных ошибках в [klavisch-java: J2ME_RU.md](https://github.com/mathyber/klavisch-java/blob/main/docs/J2ME_RU.md#на-настоящем-телефоне-2026-11-14).
 
 ### Сборка
 
@@ -27,14 +27,16 @@ Opera Mini 4.2/4.4 работает (медленно, GPRS), «Газила» �
 
 1. Окружение и анализ исходной прошивки — внизу этой страницы.
 2. Шрифт `NokiaStandardMultiscript.ttf` положить в `analysis\donor-fonts\font\` (в git не входит).
-3. Компилятор Zig и JDK скачиваются закреплённых версий:
+3. Компилятор Zig скачивается закреплённой версии:
    ```powershell
    .\.venv\Scripts\python.exe -m tools.setup_arm_toolchain
-   .\.venv\Scripts\python.exe -m tools.setup_reverse_tools
    ```
-   Браузер `BROWSER.GO1` собирается в своём репозитории
-   [klavisch-browser](https://github.com/mathyber/klavisch-browser), рядом с этим (`..\klavisch-browser`); сборка карты
-   берёт оттуда готовый `build\BROWSER.GO1`.
+   Браузер и Java-машина собираются в своих репозиториях рядом с этим:
+   [klavisch-browser](https://github.com/mathyber/klavisch-browser) (`..\klavisch-browser`,
+   готовый `build\BROWSER.GO1`) и [klavisch-java](https://github.com/mathyber/klavisch-java)
+   (`..\klavisch-java`, готовые `build\JAVA.GO1` и `build\JAVALIB.JAR`). Сборка карты
+   берёт их оттуда; на карту эмулятора Java и игры ставит
+   `.\.venv\Scripts\python.exe -m tools.install_java --jar <игра.jar>`.
 4. **`Build B220 PAC.cmd`** — всё для телефона одним щелчком: недостающие шаги,
    свежие CUT и `B220_CUT.pac`, файлы карты (`.jar` из папки `jars\` — в `JAVA\`), в
    конце открывает папку с PAC. **`Start B220 CUT.cmd`** собирает недостающие шаги
@@ -80,7 +82,7 @@ NV (калибровка, IMEI, настройки) не трогается. П�
 
 | Файл | Что это |
 |---|---|
-| `APPS\JAVA.GO1` | Java-машина: список `.jar` из `E:\JAVA\`, запуск MIDlet |
+| `APPS\JAVA.GO1` | Java-машина ([klavisch-java](https://github.com/mathyber/klavisch-java)): список `.jar` из `E:\JAVA\`, запуск MIDlet |
 | `JAVALIB.JAR` | библиотека классов Java (CLDC/MIDP), нужна `JAVA.GO1` |
 | `JAVA\*.jar` | игры и приложения J2ME (сюда же кладите свои) |
 | `APPS\BROWSER.GO1` | браузер с HTTPS ([klavisch-browser](https://github.com/mathyber/klavisch-browser)) |
@@ -341,8 +343,8 @@ DuckDuckGo, формы, cookies, сжатые страницы, ввод по-р
 - Age of Empires III проходит меню (кампании не хватает памяти телефона).
 
 Горячий код переводится в машинный код ARM (JIT).
-[Устройство, библиотека MIDP и проверенные игры](J2ME_RU.md),
-[скорость и JIT](JVM_SPEED_RU.md).
+[Устройство, библиотека MIDP и проверенные игры](https://github.com/mathyber/klavisch-java/blob/main/docs/J2ME_RU.md),
+[скорость и JIT](https://github.com/mathyber/klavisch-java/blob/main/docs/JVM_SPEED_RU.md).
 
 **Подготовка к экспериментам:** в окне есть **«Прошивка…»** для выбора отдельного
 raw PS со своими NOR/SD и **«Отладка…»**: точки останова, ARM/Thumb-шаг,

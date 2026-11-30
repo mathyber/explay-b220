@@ -19,7 +19,7 @@
 Позже появились нативные программы **GO1N** (машинный код ARM/Thumb с API
 загрузчика, раздел ниже). Так устроены:
 - браузер [BROWSER.GO1](https://github.com/mathyber/klavisch-browser);
-- Java-машина `JAVA.GO1`, которая запускает J2ME-игры ([J2ME_RU.md](J2ME_RU.md)).
+- Java-машина `JAVA.GO1`, которая запускает J2ME-игры ([klavisch-java: J2ME_RU.md](https://github.com/mathyber/klavisch-java/blob/main/docs/J2ME_RU.md)).
 
 ## Запуск
 
@@ -155,7 +155,7 @@ yield wait
 ## Нативные программы GO1N
 
 Кроме байткода GO1V, загрузчик запускает машинный код ARM/Thumb. Это основа
-для Java-машины ([J2ME_RU.md](J2ME_RU.md)) и других «тяжёлых» программ.
+для Java-машины ([klavisch-java: J2ME_RU.md](https://github.com/mathyber/klavisch-java/blob/main/docs/J2ME_RU.md)) и других «тяжёлых» программ.
 Нативный код работает без песочницы: ему доступно всё, что доступно прошивке.
 
 Программа пишется на C без libc, интерфейс описан в [patches/go1.h](patches/go1.h),
@@ -239,10 +239,10 @@ yield wait
 
 * **Имя** сборщик берёт из строки-комментария `go1-title: Имя` в исходнике или
   из `--title`. До 24 символов, кириллица работает. У Java-машины —
-  `go1-title: Java` в [jvm/phone_main.c](jvm/phone_main.c).
+  `go1-title: Java` в [src/phone_main.c](https://github.com/mathyber/klavisch-java/blob/main/src/phone_main.c) в klavisch-java.
 * **Иконку** — из PNG с прозрачностью с тем же именем, что у исходника
   (`apps/card_native.png` для `card_native.c`), или из `--icon`. Иконка
-  Java-машины — [jvm/phone_main.png](jvm/phone_main.png).
+  Java-машины — [src/phone_main.png](https://github.com/mathyber/klavisch-java/blob/main/src/phone_main.png) в klavisch-java.
 
 Формат: за таблицей перемещений идут необязательные имя, затем иконка, и больше
 ничего.

@@ -3,7 +3,8 @@ rem One click: the CUT firmware as a PAC for UpgradeDownload, plus the memory ca
 rem Always rebuilds the whole chain from the current sources and icons (SD Apps ->
 rem Nokia font -> white clock -> CUT -> PAC, about 15 s): a step kept from an older
 rem build would silently bring old code. JARs from the jars\ folder go into the
-rem card's JAVA\ folder. At the end the folder with the PAC opens.
+rem card's JAVA\ folder; JAVA.GO1 and BROWSER.GO1 come built from klavisch-java and
+rem klavisch-browser next to this folder. At the end the folder with the PAC opens.
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 set PY=.venv\Scripts\python.exe
@@ -37,8 +38,10 @@ for %%J in (jars\*.jar) do set JARS=!JARS! --jar "%%J"
 if errorlevel 1 (
     echo.
     echo The card files were not built; the PAC is ready anyway.
-    echo Programs need Zig and the JDK: see README.md, "Build".
+    echo Programs need Zig: see README.md, "Build".
 )
+echo Java and the browser are copied from ..\klavisch-java\build and
+echo ..\klavisch-browser\build: build them there first (see their README).
 
 echo.
 echo ================================================================
