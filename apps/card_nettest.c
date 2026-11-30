@@ -1,7 +1,7 @@
 /* NETTEST.GO1: packet data, DNS and a plain HTTP request through the GO1 API.
    go1-title: Тест сети
    OK repeats, the right soft key leaves. With "Интернет через ПК" switched on
-   in Settings -> Bluetooth the request goes over Bluetooth (BT_NET_RU.md). */
+   in Settings -> Bluetooth the request goes over Bluetooth (docs/apps/BT_NET_RU.md). */
 #include "go1.h"
 
 typedef go1_u32 u32;

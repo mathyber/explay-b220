@@ -102,9 +102,9 @@ FIFO ответа и состояние передачи. Хостовый пу�
 время на программное преобразование/масштабирование; значок загрузки ещё не
 означает зависание.
 
-[Экран телефона с картинкой](analysis/emulator/sd-research/bmp-wait/01-wait.png),
-[окно эмулятора](analysis/emulator/card-ui-final/window-card.png),
-[диалог карты](analysis/emulator/card-ui-final/window-card-settings.png).
+[Экран телефона с картинкой](../../analysis/emulator/sd-research/bmp-wait/01-wait.png),
+[окно эмулятора](../../analysis/emulator/card-ui-final/window-card.png),
+[диалог карты](../../analysis/emulator/card-ui-final/window-card-settings.png).
 
 Прошли **93 теста**: CRC, чтение/запись и границы секторов, многоблочное чтение,
 CS/FIFO, DMA через реальные гостевые MMIO-инструкции, файловый образ, блокировка

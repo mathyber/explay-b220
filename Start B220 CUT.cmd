@@ -16,7 +16,7 @@ if not exist "analysis\firmware-patches\sd-app\sd-app.bin" (
 if not exist "analysis\firmware-patches\main-font\b220-narrow.bin" (
     if not exist "%FONT%" (
         echo The main font was not found: %FONT%
-        echo Put NokiaStandardMultiscript.ttf there, see CUT_RU.md.
+        echo Put NokiaStandardMultiscript.ttf there, see docs\firmware\CUT_RU.md.
         goto failed
     )
     ".venv\Scripts\python.exe" -X utf8 -m tools.build_font_patch --font "%FONT%" --directory "analysis\firmware-patches\main-font" --large-height 15 --small-height 13 --wide-cells

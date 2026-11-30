@@ -18,7 +18,7 @@ set CARD=analysis\phone-card
 
 if not exist "%FONT%" (
     echo The main font was not found: %FONT%
-    echo Put NokiaStandardMultiscript.ttf there, see CUT_RU.md.
+    echo Put NokiaStandardMultiscript.ttf there, see docs\firmware\CUT_RU.md.
     goto failed
 )
 echo [1/5] SD Apps

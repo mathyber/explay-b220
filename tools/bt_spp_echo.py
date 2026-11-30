@@ -1,4 +1,4 @@
-"""Echo server on a Windows Bluetooth COM port, for BTSPP.GO1 (see BT_SPP_RU.md).
+"""Echo server on a Windows Bluetooth COM port, for BTSPP.GO1 (see docs/apps/BT_SPP_RU.md).
 
 Windows: Bluetooth settings -> "More Bluetooth settings" -> COM Ports -> Add ->
 Incoming. That registers an SPP service the phone can connect to and gives

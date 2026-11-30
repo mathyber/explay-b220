@@ -10,9 +10,9 @@ The power-on GIF becomes a black screen with dots; World time leaves Tools
 and its world map becomes a small black bitmap.
 Freed regions are listed in the manifest for later code or data.
 Fonts: grey-level copies of the four font sets go to freed ROM and the native
-glyph loops blend their pixels (tools.font_alpha, CUT_RU.md).
+glyph loops blend their pixels (tools.font_alpha, docs/firmware/CUT_RU.md).
 Last, icons/<module>/<index>.png (tools.icon_studio) replace firmware images;
-one heavier than the original moves into freed ROM (ICONS_RU.md).
+one heavier than the original moves into freed ROM (docs/firmware/ICONS_RU.md).
 """
 import argparse
 import hashlib

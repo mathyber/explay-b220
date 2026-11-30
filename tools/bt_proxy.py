@@ -1,4 +1,4 @@
-"""Internet for the B220 over Bluetooth: the PC side of apps/btnet.c (BT_NET_RU.md).
+"""Internet for the B220 over Bluetooth: the PC side of apps/btnet.c (docs/apps/BT_NET_RU.md).
 
 The phone connects to an incoming Bluetooth COM port of this PC (Windows:
 "More Bluetooth settings" -> COM Ports -> Add -> Incoming) and sends frames;

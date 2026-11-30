@@ -50,7 +50,7 @@
 в `(0,0)`. Затем проверены повторное открытие предпросмотра, подтверждение и
 возврат красной клавишей на главный экран с выбранным фоном.
 
-![Исправленный предпросмотр](analysis/emulator/wallpaper/fixed-preview.png)
+![Исправленный предпросмотр](../../analysis/emulator/wallpaper/fixed-preview.png)
 
 Локальные артефакты в `analysis/emulator/wallpaper/` исключены из Git:
 `comparison.json`, `navigation-check.json`, `baseline.png`, `fixed-preview.png`,

@@ -5,7 +5,7 @@
 и её длину, затем передаёт управление исходной графической функции.
 Результат проходит через гостевой framebuffer, DMA и LCD эмулятора.
 
-![Кадр LCD после штатного рендерера](analysis/firmware-patches/ui-label/proof/visible-title.png)
+![Кадр LCD после штатного рендерера](../../analysis/firmware-patches/ui-label/proof/visible-title.png)
 
 ## Запуск
 
@@ -111,8 +111,8 @@ IP/R12 служит временным регистром; штатный рен
 `early-boot.b220state`, полученного после 15,4 секунды холодного старта этого
 же образа. Подмена ROM/RAM внутри снимка другого образа не используется.
 
-Сборщик — [build_ui_label.py](tools/build_ui_label.py), описание Thumb-кода —
-[ui_label.S](patches/ui_label.S), проверка — [prove_ui_label.py](tools/prove_ui_label.py).
+Сборщик — [build_ui_label.py](../../tools/build_ui_label.py), описание Thumb-кода —
+[ui_label.S](../../patches/ui_label.S), проверка — [prove_ui_label.py](../../tools/prove_ui_label.py).
 Как и в первом патче, машинные кодировки пока заданы непосредственно;
 `.S` документирует их, внешний ARM-ассемблер автоматически не запускается.
 
@@ -145,9 +145,9 @@ IP/R12 служит временным регистром; штатный рен
 автоматической паузы нет.
 
 Артефакты остаются в игнорируемом `analysis/`:
-[манифест](analysis/firmware-patches/ui-label/manifest.json),
-[проверка вызова](analysis/firmware-patches/ui-label/proof/proof.json),
-[кадр](analysis/firmware-patches/ui-label/proof/visible-title.png).
+[манифест](../../analysis/firmware-patches/ui-label/manifest.json),
+[проверка вызова](../../analysis/firmware-patches/ui-label/proof/proof.json),
+[кадр](../../analysis/firmware-patches/ui-label/proof/visible-title.png).
 
 Следующий самостоятельный кусок — оформить больше места под код и получить
 собственное окно/обработчик в контексте MMI с корректным входом и выходом.

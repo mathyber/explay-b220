@@ -10,7 +10,7 @@ RTOS, создаются задачи интерфейса MMI, читаются
 рубеж — аппаратный JPEG-декодер: прошивка обращается к его регистрам, модели пока нет.
 **Первый экран меню и управление клавишами пока не получены.**
 
-![Кадр заставки после исправления геометрии NOR](analysis/emulator/31-nor-parameter-blocks-lcd.png)
+![Кадр заставки после исправления геометрии NOR](../../analysis/emulator/31-nor-parameter-blocks-lcd.png)
 
 ## Как запускать сейчас
 
@@ -185,8 +185,8 @@ MMK_CreateWinTimer
 - `22-normal-boot.json`, `23-sim-spi.json`: обычное включение, создание MMI.
 - `26-rtc-irq.json`: обработчик RTC работает, но ещё отсутствовал validity side effect.
 - `27-rtc-valid.json`: проверка времени пройдена, настройка остальных модулей.
-- [Свежая flash, исправленная геометрия, выход на JPEG](analysis/emulator/31-nor-parameter-blocks.html).
-- [Повторная загрузка: подтверждённая остановка на JPEG](analysis/emulator/33-jpeg-boundary.html).
+- [Свежая flash, исправленная геометрия, выход на JPEG](../../analysis/emulator/31-nor-parameter-blocks.html).
+- [Повторная загрузка: подтверждённая остановка на JPEG](../../analysis/emulator/33-jpeg-boundary.html).
 - Отчёты `28-extended-boot` и `29-warm-start` — история до исправления геометрии.
 
 Новые JSON содержат точное `nor_event_count`, но по умолчанию хранят только

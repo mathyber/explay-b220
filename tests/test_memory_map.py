@@ -1,4 +1,4 @@
-"""Static checks of the resource map and allocator facts used by MEMORY_RU.md."""
+"""Static checks of the resource map and allocator facts used by docs/firmware/MEMORY_RU.md."""
 import struct
 import unittest
 from pathlib import Path

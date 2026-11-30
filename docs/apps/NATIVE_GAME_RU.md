@@ -45,8 +45,8 @@
 .\.venv\Scripts\python.exe -m tools.build_catch_game
 ```
 
-Исходники: [игра](patches/catch_game.c), [размещение](patches/catch_game.ld),
-[сборщик](tools/build_catch_game.py).
+Исходники: [игра](../../patches/catch_game.c), [размещение](../../patches/catch_game.ld),
+[сборщик](../../tools/build_catch_game.py).
 
 Используется freestanding C, без libc, кучи и внешнего рантайма. Цель компиляции:
 `thumbeb-freestanding-eabi`, `arm7tdmi`, `-Oz`. ARMv4T выбран как ограничение
@@ -72,7 +72,7 @@ ELF32 big-endian ARM, Thumb-бит входа, границы секции и о
 | ROM `0x14d000` | Thumb-код и константы, вход `0x14d001` |
 | ROM до `0x152f2a` | Верхняя граница выделенного места под программу |
 | RAM `0x04388f50`, 32 байта | Состояние игры в первых 32 байтах прежней доски Сокобана из 81 байта |
-| JPEG `0x14c528`, 27155 байт | Один встроенный фон заменён однотонным JPEG; код расположен после его EOI. Это картинка теста клавиатуры инженерного меню, не обои ([Память B220](MEMORY_RU.md)) |
+| JPEG `0x14c528`, 27155 байт | Один встроенный фон заменён однотонным JPEG; код расположен после его EOI. Это картинка теста клавиатуры инженерного меню, не обои ([Память B220](../firmware/MEMORY_RU.md)) |
 
 Размер PS сохраняется. Исходный PS проверяется по SHA-256. Все изменения
 перечислены в `manifest.json`; прежние патчи клавиши и надписи `B220 MOD`
@@ -124,10 +124,10 @@ ELF32 big-endian ARM, Thumb-бит входа, границы секции и о
 JPEG, сохранение прежней метки и отказ при неверном образе/ELF/переполнении.
 
 Артефакты создаются локально и не входят в Git:
-[манифест](analysis/firmware-patches/game/manifest.json),
-[отчёт](analysis/firmware-patches/game/proof-final/proof.json),
-[первое очко](analysis/firmware-patches/game/proof-final/11-right.png),
-[игра после повторного входа](analysis/firmware-patches/game/proof-final/26-ok.png).
+[манифест](../../analysis/firmware-patches/game/manifest.json),
+[отчёт](../../analysis/firmware-patches/game/proof-final/proof.json),
+[первое очко](../../analysis/firmware-patches/game/proof-final/11-right.png),
+[игра после повторного входа](../../analysis/firmware-patches/game/proof-final/26-ok.png).
 
 Открыть уже полученный снимок сразу на игре:
 

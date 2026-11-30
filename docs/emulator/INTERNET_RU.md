@@ -75,9 +75,9 @@ TCP Windows. Запросы HTTP, TLS, разбор ответа, ссылки �
 
 ## Что фактически получено
 
-HTTP-прогон: [экран браузера](analysis/emulator/network/real-example-org-fixed-abi/01-soft_left.png),
-[трафик и события](analysis/emulator/network/real-example-org-fixed-abi/host-network.json),
-[состояние SIM/PDP и профили](analysis/emulator/network/real-example-org-fixed-abi/virtual-network.json).
+HTTP-прогон: [экран браузера](../../analysis/emulator/network/real-example-org-fixed-abi/01-soft_left.png),
+[трафик и события](../../analysis/emulator/network/real-example-org-fixed-abi/host-network.json),
+[состояние SIM/PDP и профили](../../analysis/emulator/network/real-example-org-fixed-abi/virtual-network.json).
 
 * Реальное разрешение `example.org` и TCP-соединение на порт 80.
 * Прошивка отправила 776 байт запроса со своим `User-Agent: MAUI WAP Browser`.
@@ -87,8 +87,8 @@ HTTP-прогон: [экран браузера](analysis/emulator/network/real-
   `configures_http_profile=false` подтверждает отсутствие принудительного HTTP.
 
 Отдельно проверен `https://example.org/` на порту 443:
-[трафик](analysis/emulator/network/real-example-org-https/host-network.json),
-[экран](analysis/emulator/network/real-example-org-https/01-soft_left.png).
+[трафик](../../analysis/emulator/network/real-example-org-https/host-network.json),
+[экран](../../analysis/emulator/network/real-example-org-https/01-soft_left.png).
 Телефон отправил 52 байта своего TLS ClientHello. Сервер вернул 7 байт
 `15 03 01 00 02 02 28` — fatal alert 40 (`handshake_failure`) — и закрыл
 соединение. Это результат конкретного сервера и прогона; он не устанавливает
@@ -137,8 +137,8 @@ JavaScript, кодировки и перенаправления. Поддерж
 Оконный тест с отдельным локальным сервером проверяет настройки, ввод URL,
 страницу на экране, снятие регистрации, выключение и завершение дочернего
 процесса. Он использует отдельный каталог и не меняет NOR рабочего окна.
-[Проверенный экран окна](analysis/emulator/network-ui-final/window-network.png),
-[настройки сети](analysis/emulator/network-ui-final/window-network-settings.png).
+[Проверенный экран окна](../../analysis/emulator/network-ui-final/window-network.png),
+[настройки сети](../../analysis/emulator/network-ui-final/window-network-settings.png).
 
 Повторить этот тест на подготовленном снимке редактора URL:
 

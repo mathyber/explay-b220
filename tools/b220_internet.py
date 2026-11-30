@@ -1,4 +1,4 @@
-"""B220 Интернет: internet for the Explay B220 over Bluetooth (BT_NET_RU.md).
+"""B220 Интернет: internet for the Explay B220 over Bluetooth (docs/apps/BT_NET_RU.md).
 
 A small window. It finds the incoming Bluetooth COM port of this PC by
 itself, waits for the phone ("Интернет через ПК" in the phone's Bluetooth

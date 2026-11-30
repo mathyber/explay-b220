@@ -1,5 +1,5 @@
 /* BTSPP.GO1: probe of the firmware Bluetooth SPP client (step 1 of internet
-   over Bluetooth, see BT_SPP_RU.md).
+   over Bluetooth, see docs/apps/BT_SPP_RU.md).
    go1-title: Тест BT SPP
    The stock MMI only uses SPP as a server (dial-up). Next to it the firmware
    links a client wrapper that nothing calls (0x2474da..0x247602); this program

@@ -9,7 +9,7 @@ Module layout: header (u32 0x60, image count, ...), 12-byte records from +0x68
 offset of a u32 table of image offsets, all relative to the module start.
 Types: 0x1 MB (BMP-like header, big-endian fields, RGB565, compression 0x1003
 row RLE, 0xF81F transparent), 0x30c ABMP (palette with alpha, see
-CLOCK_DIGITS_RU.md), 0x20a SJPG (JPEG without headers), others are listed only.
+docs/firmware/CLOCK_DIGITS_RU.md), 0x20a SJPG (JPEG without headers), others are listed only.
 """
 import argparse
 import json
@@ -25,7 +25,7 @@ from .image_codec import decode_abmp, decode_mb
 DIRECTORY = ROOT/'analysis/firmware-resources/images'
 FIRMWARE = ROOT/'analysis/firmware-patches/cut/b220-cut.bin'
 # Icon groups of the main module: index ranges (inclusive) found by image size
-# and checked on the contact sheets; ICONS_RU.md describes them.
+# and checked on the contact sheets; docs/firmware/ICONS_RU.md describes them.
 GROUPS = {
     'status-bar': (0, 176),
     'dialer-keys': (194, 237),

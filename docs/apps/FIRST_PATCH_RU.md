@@ -105,11 +105,11 @@ bx   lr           ; возврат в Thumb по 0x1a123c
 и JPEG, границы вставки, дальность/декодирование BL и равенство пикселей.
 Повторная сборка даёт тот же образ. Применение к уже изменённому PS отклоняется.
 
-- [Сборщик](tools/build_key_marker.py) — проверка входа, вставка и манифест.
-- [Ассемблерное описание](patches/key_marker.S) — пять инструкций и литерал.
+- [Сборщик](../../tools/build_key_marker.py) — проверка входа, вставка и манифест.
+- [Ассемблерное описание](../../patches/key_marker.S) — пять инструкций и литерал.
   Пока сборщик записывает проверенные кодировки непосредственно: `.S` описывает
   их, отдельный ARM-ассемблер автоматически не вызывается.
-- [Проверка на работающей прошивке](tools/prove_key_marker.py) — настоящие
+- [Проверка на работающей прошивке](../../tools/prove_key_marker.py) — настоящие
   клавиши KPD, точки останова, чтение состояния и сравнение с оригиналом.
 
 В проверочном инструменте нет записи в CPU/RAM через `mem_write`/`reg_write`:
@@ -141,11 +141,11 @@ bx   lr           ; возврат в Thumb по 0x1a123c
 
 Локальные результаты, не включаемые в Git:
 
-- [Манифест](analysis/firmware-patches/key-marker/manifest.json).
-- [Сравнение с оригиналом](analysis/firmware-patches/key-marker/comparison.json).
-- [Подробный прогон патча](analysis/firmware-patches/key-marker/proof-patched/proof.json).
+- [Манифест](../../analysis/firmware-patches/key-marker/manifest.json).
+- [Сравнение с оригиналом](../../analysis/firmware-patches/key-marker/comparison.json).
+- [Подробный прогон патча](../../analysis/firmware-patches/key-marker/proof-patched/proof.json).
 - Снимок прямо на метке: `analysis/firmware-patches/key-marker/proof-patched/marker.b220state`.
-- [Экран после возврата](analysis/firmware-patches/key-marker/proof-patched/after-key.png).
+- [Экран после возврата](../../analysis/firmware-patches/key-marker/proof-patched/after-key.png).
 
 Штатный графический вызов и видимый результат реализованы в
 [следующем патче](NATIVE_GRAPHICS_RU.md).

@@ -20,7 +20,7 @@ Java-машина `JAVA.GO1`. Он показывает HTML с простым C
 
 | Современный сайт требует | У нас есть |
 |---|---|
-| 2–10 МБ HTML, CSS и скриптов; после разбора — десятки и сотни МБ | около 1,4 МБ App Heap одним блоком ([MEMORY_RU.md](MEMORY_RU.md)) |
+| 2–10 МБ HTML, CSS и скриптов; после разбора — десятки и сотни МБ | около 1,4 МБ App Heap одним блоком ([MEMORY_RU.md](../firmware/MEMORY_RU.md)) |
 | JS-движок уровня V8; без него многие сайты пустые | даже малые движки (QuickJS) хотят несколько МБ и не тянут фреймворки |
 | Сложная раскладка: flexbox, grid, веб-шрифты | слабый ARM, экран 176×220 |
 
@@ -56,8 +56,8 @@ Java-машина `JAVA.GO1`. Он показывает HTML с простым C
 * **Сеть в эмуляторе:** прошивка сама проходит SIM, PDP, DNS и TCP через свой
   сокетный слой CMS (`cms.socket`, `cms.dns`, connect/send/recv/close). Режим
   `--internet` подключает настоящие DNS и TCP Windows; штатный браузер прошивки
-  открыл example.org по HTTP ([INTERNET_RU.md](INTERNET_RU.md),
-  [NETWORK_EMULATION_RU.md](NETWORK_EMULATION_RU.md)).
+  открыл example.org по HTTP ([INTERNET_RU.md](../emulator/INTERNET_RU.md),
+  [NETWORK_EMULATION_RU.md](../emulator/NETWORK_EMULATION_RU.md)).
 * **TLS прошивки устарел:** на `https://example.org/` сервер ответил на её
   ClientHello отказом `handshake_failure`. Поэтому HTTPS — свой, на компактной
   библиотеке (кандидат — BearSSL: TLS 1.2, десятки КБ памяти), с собственным

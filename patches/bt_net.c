@@ -1,4 +1,4 @@
-/* Internet over Bluetooth, built into the SD Apps loader (BT_NET_RU.md).
+/* Internet over Bluetooth, built into the SD Apps loader (docs/apps/BT_NET_RU.md).
    Included by sd_app.c after its GO1 API functions.
 
    Settings -> Bluetooth gets the item "Интернет через ПК". Its window
@@ -8,7 +8,7 @@
    "B220 Интернет" on the PC (tools/b220_internet.py), which opens the real
    connections; otherwise they use GPRS as before.
 
-   Firmware pieces (BT_SPP_RU.md): SPP client wrapper 0x2474da activate(role),
+   Firmware pieces (docs/apps/BT_SPP_RU.md): SPP client wrapper 0x2474da activate(role),
    0x247530 register an event callback (the read and write wrappers need
    one), 0x2474f2 connect(address[6]), 0x247578 write (0 while the transmit
    FIFO is busy), 0x2475be Read_FIFO(n) (copies exactly n bytes), SPP_Disconnect

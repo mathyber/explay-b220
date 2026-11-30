@@ -47,7 +47,7 @@
 .\.venv\Scripts\python.exe -m tools.build_b220_internet   # нужен PyInstaller в .venv
 ```
 
-Исходник — [tools/b220_internet.py](tools/b220_internet.py) (окно на tkinter). Он находит
+Исходник — [tools/b220_internet.py](../../tools/b220_internet.py) (окно на tkinter). Он находит
 входящий COM-порт сам: в реестре `HKLM\SYSTEM\CurrentControlSet\Enum\BTHENUM\{00001101-…}`
 у локальных служб SPP в имени экземпляра адрес из нулей. Порт открывает и читает отдельный
 поток; если порт занят или пропал, программа пробует снова через 3 с. В окне: порт, на
@@ -77,7 +77,7 @@
   Static Byte Heap и остаются. Колбэк событий SPP живёт в ПЗУ, поэтому регистрируется
   один раз и не снимается; при выходе из программы закрываются только её соединения,
   Bluetooth-связь остаётся для следующей.
-* Код — [patches/bt_net.c](patches/bt_net.c), подключён в `patches/sd_app.c`; загрузчик
+* Код — [patches/bt_net.c](../../patches/bt_net.c), подключён в `patches/sd_app.c`; загрузчик
   вырос до 15,3 КБ из ~24 КБ отведённых.
 
 ## Протокол

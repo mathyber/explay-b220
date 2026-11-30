@@ -99,9 +99,9 @@ MMIO, DSP, все алиасы памяти и весь граф выполне�
 `--rebuild` заново импортирует программу и заменяет аннотации этого пилота.
 Закройте GUI перед явной пересборкой базы.
 
-Скрипты: [установка](tools/setup_reverse_tools.py),
-[подготовка](tools/prepare_reverse_project.py),
-[разметка и экспорт](tools/ghidra/B220Pilot.java).
+Скрипты: [установка](../../tools/setup_reverse_tools.py),
+[подготовка](../../tools/prepare_reverse_project.py),
+[разметка и экспорт](../../tools/ghidra/B220Pilot.java).
 
 Используются официальные ZIP:
 [Ghidra 12.2](https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build)

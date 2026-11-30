@@ -6,7 +6,7 @@ packets (repeat, literal count, literal pixels, repeat colour) and 00 00 at the
 end of a row; firmware images always have repeat >= 1, so the encoder does too.
 Compression 3 stores rows uncompressed, aligned to 4 bytes.
 
-ABMP (record type 0x30c): palette with alpha; see CLOCK_DIGITS_RU.md. Index 0
+ABMP (record type 0x30c): palette with alpha; see docs/firmware/CLOCK_DIGITS_RU.md. Index 0
 is transparent, 1..opaque-1 opaque colours, then colour + alpha pairs. Indices
 of the non-empty rectangle are packed into big-endian u16 words, least
 significant bit first.
