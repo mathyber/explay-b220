@@ -1147,6 +1147,16 @@ PLAYER_VOLUME_OLD, PLAYER_VOLUME_LEFT = 163, 2
 # rows (32 px apart) end at 168.
 SYMBOL_GRID_TOP = 0x1e25a8
 SYMBOL_GRID_OLD, SYMBOL_GRID_DOWN = 22, 18
+# Gallery -> Options -> "Настр. слайд-шоу" (window 0x1c0007, description 0x6e10a0): two
+# labels (0xf015) and two drop-down lists (0xf018) with their own rectangles, the first
+# label at 30..60. The strip shift took only areas starting at row 22, so the form's
+# black background covered the lower half of the title (18..39). All four 12 px lower:
+# the first label starts at 42, the last list ends at 167, above the soft keys.
+SLIDESHOW_RECTS = ((0x6e10c0, (10, 30, 165, 60), 'label "Эффекты"'),
+                   (0x6e10e0, (40, 65, 155, 90), 'effect list'),
+                   (0x6e10fc, (10, 95, 165, 125), 'label "Время задержки"'),
+                   (0x6e111c, (40, 130, 155, 155), 'delay list'))
+SLIDESHOW_DOWN = 12
 
 
 def recorder_time(image, output):
@@ -1179,6 +1189,17 @@ def symbol_grid(image, output):
         raise ValueError('Unexpected symbol grid top')
     struct.pack_into('>H', output, SYMBOL_GRID_TOP, 0x2200 | SYMBOL_GRID_OLD+SYMBOL_GRID_DOWN)
     return [dict(start=hex(SYMBOL_GRID_TOP), size=2, kind=f'symbol picker: grid {SYMBOL_GRID_DOWN} px lower')]
+
+
+def slideshow_settings(image, output):
+    changes = []
+    for at, old, what in SLIDESHOW_RECTS:
+        if struct.unpack_from('>4I', image, at) != old:
+            raise ValueError(f'Unexpected slideshow settings rectangle at {at:#x}')
+        x0, y0, x1, y1 = old
+        struct.pack_into('>4I', output, at, x0, y0+SLIDESHOW_DOWN, x1, y1+SLIDESHOW_DOWN)
+        changes.append(dict(start=hex(at), size=16, kind=f'slideshow settings: {what} {SLIDESHOW_DOWN} px lower'))
+    return changes
 
 
 def calculator_layout(image, output):
@@ -1392,6 +1413,7 @@ def build(image, icons=ICONS):
     changes += calculator_layout(image, output)
     changes += recorder_time(image, output)
     changes += symbol_grid(image, output)
+    changes += slideshow_settings(image, output)
     changes += tab_page_number(image, output)
     changes += wait_animation(image, output, free)
     changes += green_options(image, output)
