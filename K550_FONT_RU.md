@@ -1,8 +1,10 @@
 # Шрифт Sony Ericsson K550i в B220
 
-Дважды щёлкните **`Start B220 K550 FONT.cmd`**. Откроется обычное окно эмулятора
-с отдельным образом B220, использующим **Sans-Serif Europe Regular** из K550i.
-Прежний запуск `Start B220 FONT.cmd` сохраняет вариант Arial Narrow.
+Скрипт запуска убран 2026-11-30: соберите командой ниже и откройте образ в окне эмулятора кнопкой **«Прошивка…»** (`analysis\firmware-patches\k550-font\b220-narrow.bin`):
+`python -m tools.extract_k550_fonts --download`, `python -m tools.build_sd_app`, затем
+`python -m tools.build_font_patch --font analysis\donor-fonts\k550\Sans-Serif_Europe_Reg.ttf --directory analysis\firmware-patches\k550-font --prepare-card`.
+Получается отдельный образ B220 с **Sans-Serif Europe Regular** из K550i.
+Вариант Arial Narrow описан в [FONT_PATCH_RU.md](FONT_PATCH_RU.md).
 
 Основа — текущий SD APP PS. Для новой прошивки создаётся собственная карта
 с DEMO.GO1 и SECOND.GO1. Исходный PS, прежние экспериментальные образы,

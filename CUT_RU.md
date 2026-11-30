@@ -7,7 +7,7 @@
 и [Память B220](MEMORY_RU.md).
 
 Запуск: **`Start B220 CUT.cmd`**. Сначала нужен собранный образ белых часов
-(`Start B220 WHITE CLOCK.cmd`). Сборка без окна:
+(`python -m tools.build_white_clock`; `Start B220 CUT.cmd` собирает его сам). Сборка без окна:
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.build_cut
@@ -173,7 +173,7 @@
 Основной шрифт — Nokia Standard Multiscript (системный шрифт Nokia S60),
 высота 15/13. Файл `NokiaStandardMultiscript.ttf` в git не входит (шрифт
 проприетарный): его кладут в `analysis/donor-fonts/font/`, дальше
-`Start B220 WHITE CLOCK.cmd` собирает цепочку SD Apps → шрифт
+`Start B220 CUT.cmd` собирает цепочку SD Apps → шрифт
 (`tools.build_font_patch --large-height 15 --small-height 13 --wide-cells`, папка
 `analysis/firmware-patches/main-font`) → белые часы → `Start B220 CUT.cmd`.
 

@@ -7,12 +7,12 @@ from pathlib import Path
 from emulator.board import ROOT
 from emulator.card_image import CardImage
 from .go1asm import assemble
-from .build_sd_app import DIRECTORY
 from .sd_image import Fat16,create_image
 
 
 def default_card():
-    digest=hashlib.sha256((DIRECTORY/'sd-app.bin').read_bytes()).hexdigest()
+    """The card of the main firmware (CUT); the SD APP variant has no launcher of its own."""
+    digest=hashlib.sha256((ROOT/'analysis/firmware-patches/cut/b220-cut.bin').read_bytes()).hexdigest()
     return ROOT/'analysis/emulator/experiments'/digest/'sd-card.img'
 
 

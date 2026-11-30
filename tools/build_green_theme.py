@@ -81,7 +81,7 @@ def main():
     parser.add_argument('--prepare-card',action='store_true',help='Prepare the two example apps on this variant\'s own card')
     args=parser.parse_args()
     try:
-        if not args.source.exists():raise ValueError('Build the current SD APP image first: Start B220 SD APP.cmd')
+        if not args.source.exists():raise ValueError('Build the current SD APP image first: python -m tools.build_sd_app')
         profile=json.loads((ROOT/'emulator/profiles/b220-l7a.json').read_text())
         image,identity=load_firmware(profile,args.source)
         paths=[args.directory/n for n in ('source-copy.bin','b220-green.bin','manifest.json')]

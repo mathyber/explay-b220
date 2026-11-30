@@ -9,7 +9,7 @@ from emulator.firmware import ROOT, load_firmware, protect_outputs
 from .research_clock_digits import DIGITS, COLON, decode, extract
 
 DIRECTORY = ROOT/'analysis/firmware-patches/white-clock'
-DEFAULT_SOURCE = ROOT/'analysis/firmware-patches/main-font/b220-narrow.bin'   # Nokia font (Start B220 WHITE CLOCK.cmd)
+DEFAULT_SOURCE = ROOT/'analysis/firmware-patches/main-font/b220-narrow.bin'   # Nokia font (a step of Start B220 CUT.cmd)
 OLD, NEW = 0xff55, 0xffff
 AM, PM = 0x35a08, 0x35bac  # resources 322 and 323, right after the colon
 SIZES = {COLON: (4,16), AM: (17,14), PM: (17,14)}
