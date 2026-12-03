@@ -25,11 +25,13 @@ JAVA = ROOT.parent/'klavisch-java/build'
 
 def build(out, jars=(), debug=False):
     from .build_editor import build as build_editor
+    from .build_s40_home import build as build_s40_home
     out.mkdir(parents=True, exist_ok=True)
     files = {
         'BENCH.GO1': compile_native(ROOT/'apps/card_bench.c'),
         'SNAKE.GO1': compile_native(ROOT/'apps/card_snake.c'),
         'EDITOR.GO1': build_editor(),
+        'S40HOME.GO1': build_s40_home(),
     }
     if BROWSER.exists():
         files['BROWSER.GO1'] = BROWSER.read_bytes()

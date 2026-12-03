@@ -20,7 +20,7 @@ FONT = ROOT/'analysis/donor-fonts/font/NokiaStandardMultiscript.ttf'
 BOLD = ROOT/'analysis/donor-fonts/font/NokiaStandardMultiscript-Bold.ttf'
 
 
-def rasterise(pixels, path=FONT):
+def rasterise(pixels, path=FONT, characters=CHARACTERS):
     """AF v1: BF-style glyph table, followed by packed 4-bit alpha masks.
 
     Crop excessive TTF line metrics to the actual character bounds. Each glyph
@@ -31,12 +31,12 @@ def rasterise(pixels, path=FONT):
         raise ValueError(f'Nokia font is missing: {path}')
     scale = 4
     font = ImageFont.truetype(str(path), pixels*scale)
-    bounds = {c: font.getbbox(chr(c), anchor='ls') for c in CHARACTERS}
+    bounds = {c: font.getbbox(chr(c), anchor='ls') for c in characters}
     top = math.floor(min(b[1] for b in bounds.values())/scale)
     bottom = math.ceil(max(b[3] for b in bounds.values())/scale)
     height = bottom-top
     entries, masks = [], bytearray()
-    for c in CHARACTERS:
+    for c in characters:
         left = min(0, math.floor(bounds[c][0]/scale))
         advance = max(1, round(font.getlength(chr(c))/scale))
         width = max(advance, math.ceil(bounds[c][2]/scale))-left
